@@ -1,0 +1,63 @@
+import AppKit
+
+/// Watches `.flagsChanged` events for the configured push-to-talk modifier and
+/// reports press/release transitions on the main queue. The binding is
+/// reloaded whenever Settings posts `.shortcutBindingsChanged`, and the
+/// monitor pauses while the recorder UI is capturing a new combo so the user
+/// can rebind PTT without it firing.
+///
+/// Requires Input Monitoring permission. On first call to
+/// `addGlobalMonitorForEvents` for keyboard events, macOS prompts the user.
+final class PushToTalkMonitor {
+    private var globalMonitor: Any?
+    private var isHolding = false
+    private var paused = false
+    private var binding: ShortcutBinding = Defaults.binding(for: .pushToTalk)
+    private let log = Log.category("PTT")
+
+    var onPress: (() -> Void)?
+    var onRelease: (() -> Void)?
+
+    init() {
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: .shortcutBindingsChanged,
+                       object: nil, queue: .main) { [weak self] _ in
+            self?.binding = Defaults.binding(for: .pushToTalk)
+            self?.isHolding = false
+            self?.log.info("PTT binding reloaded")
+        }
+        nc.addObserver(forName: .shortcutsRecordingChanged,
+                       object: nil, queue: .main) { [weak self] note in
+            let active = (note.userInfo?["active"] as? Bool) ?? false
+            self?.paused = active
+            if active { self?.isHolding = false }
+        }
+    }
+
+    func start() {
+        guard globalMonitor == nil else { return }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            self?.handle(event)
+        }
+        log.info("push-to-talk monitor started")
+    }
+
+    func stop() {
+        if let m = globalMonitor { NSEvent.removeMonitor(m); globalMonitor = nil }
+    }
+
+    deinit { stop() }
+
+    private func handle(_ event: NSEvent) {
+        guard !paused, binding.isBareModifier else { return }
+        guard binding.modifierFlags & ShortcutBinding.modBits != 0 else { return }
+        let pressed = binding.matches(eventFlags: event.modifierFlags.rawValue)
+        if pressed && !isHolding {
+            isHolding = true
+            DispatchQueue.main.async { [weak self] in self?.onPress?() }
+        } else if !pressed && isHolding {
+            isHolding = false
+            DispatchQueue.main.async { [weak self] in self?.onRelease?() }
+        }
+    }
+}

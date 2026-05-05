@@ -1,0 +1,302 @@
+import SwiftUI
+import AppKit
+
+struct SettingsPanel: View {
+    @AppStorage(Defaults.autoPasteKey)              private var autoPaste: Bool = true
+    @AppStorage(Defaults.playSoundsKey)             private var playSounds: Bool = true
+    @AppStorage(Defaults.enhanceTranscriptionKey)   private var enhance: Bool = false
+    @AppStorage(Defaults.hapticFeedbackKey)         private var haptic: Bool = false
+
+    @EnvironmentObject private var shortcuts: ShortcutBindings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Settings")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.dsText)
+                Text("Behavior, shortcuts, and feedback.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.dsText2)
+            }
+
+            section("Shortcuts") {
+                ShortcutRecorderRow(
+                    kind: .pushToTalk,
+                    title: "Push-to-dictate",
+                    sub: "Hold the key to record, release to paste."
+                )
+                DSHairline()
+                ShortcutRecorderRow(
+                    kind: .toggle,
+                    title: "Toggle dictation",
+                    sub: "Press once to start, again to stop."
+                )
+            }
+
+            section("Additional Shortcuts") {
+                ShortcutRecorderRow(
+                    kind: .repaste,
+                    title: "Re-paste last transcription",
+                    sub: "Useful for quick edits across windows."
+                )
+                DSHairline()
+                ShortcutRecorderRow(
+                    kind: .cancel,
+                    title: "Cancel current recording",
+                    sub: "Discards in-progress audio without pasting."
+                )
+            }
+
+            section("Recording Feedback") {
+                toggleRow(title: "Sound cue on start & stop", sub: "A subtle blip when recording begins and ends.", isOn: $playSounds)
+                DSHairline()
+                toggleRow(title: "Haptic tap on Magic Trackpad", sub: "Requires a Force Touch trackpad.", isOn: $haptic)
+                DSHairline()
+                toggleRow(title: "Auto-enhance every transcription", sub: "Apply the active enhancement style automatically.", isOn: $enhance)
+            }
+
+            section("Behavior") {
+                toggleRow(title: "Auto-paste after dictation", sub: "Synthesize ⌘V into the foreground app.", isOn: $autoPaste)
+            }
+        }
+        .onDisappear { shortcuts.endRecording() }
+    }
+
+    @ViewBuilder
+    private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(1.2)
+                    .textCase(.uppercase)
+                    .foregroundStyle(Color.dsText3)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+
+            content()
+        }
+        .panelStyle()
+    }
+
+    private func toggleRow(title: String, sub: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.dsText)
+                Text(sub)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.dsText3)
+            }
+            Spacer()
+            DSToggle(isOn: isOn)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+}
+
+// MARK: - Shortcut recorder row
+
+private struct ShortcutRecorderRow: View {
+    @EnvironmentObject var shortcuts: ShortcutBindings
+    let kind: ShortcutKind
+    let title: String
+    let sub: String
+
+    @State private var localMonitor: Any?
+    @State private var hover = false
+
+    private var binding: ShortcutBinding { shortcuts.binding(for: kind) }
+    private var isRecording: Bool { shortcuts.recording == kind }
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.dsText)
+                Text(isRecording ? recordingHint : sub)
+                    .font(.system(size: 11))
+                    .foregroundStyle(isRecording ? Color.dsAccentLilac : Color.dsText3)
+            }
+            Spacer()
+
+            pill
+
+            if binding != kind.defaultBinding {
+                Button { shortcuts.reset(kind) } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .buttonStyle(.darkBordered)
+                .help("Reset to default")
+                .padding(.leading, 4)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(rowBackground)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture { togglePill() }
+        .help(isRecording ? "Press the new shortcut, or click to cancel"
+                          : "Click to record a new shortcut")
+        .onChange(of: shortcuts.recording) { _, new in
+            if new == kind { installMonitor() } else { removeMonitor() }
+        }
+        .onDisappear {
+            if isRecording { shortcuts.endRecording() }
+            removeMonitor()
+        }
+    }
+
+    @ViewBuilder
+    private var rowBackground: some View {
+        if isRecording {
+            Color.dsViolet.opacity(0.05)
+        } else if hover {
+            Color.white.opacity(0.025)
+        } else {
+            Color.clear
+        }
+    }
+
+    private var recordingHint: String {
+        if kind.allowsBareModifier {
+            return "Press a modifier (⌥, ⌃, ⌘, ⇧). Click to cancel."
+        }
+        return kind.requiresModifier
+            ? "Press the shortcut. Esc cancels."
+            : "Press a key. Esc cancels."
+    }
+
+    @ViewBuilder
+    private var pill: some View {
+        if isRecording {
+            HStack(spacing: 4) { KeyCap(label: "…") }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.dsViolet.opacity(0.18))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(LinearGradient.brand, lineWidth: 1.5)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        } else {
+            ShortcutPill(keys: binding.displayKeys.isEmpty ? ["—"] : binding.displayKeys)
+        }
+    }
+
+    private func togglePill() {
+        if isRecording {
+            shortcuts.endRecording()
+        } else {
+            shortcuts.beginRecording(kind)
+        }
+    }
+
+    private func installMonitor() {
+        removeMonitor()
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
+            handle(event)
+        }
+    }
+
+    private func removeMonitor() {
+        if let m = localMonitor { NSEvent.removeMonitor(m); localMonitor = nil }
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        let raw = event.modifierFlags.rawValue
+        let modOnly = raw & ShortcutBinding.modBits
+        let captured = raw & ShortcutBinding.relevantBits
+        switch event.type {
+        case .flagsChanged:
+            guard kind.allowsBareModifier else { return nil }
+            guard hasExactlyOneModifier(modOnly) else { return nil }
+            shortcuts.update(kind, to: ShortcutBinding(
+                keyCode: ShortcutBinding.bareModifierKeyCode,
+                modifierFlags: captured,
+                keyLabel: nil
+            ))
+            shortcuts.endRecording()
+            return nil
+
+        case .keyDown:
+            // Esc with no modifiers cancels, except when re-binding cancel itself.
+            if event.keyCode == 0x35 && modOnly == 0 && kind != .cancel {
+                shortcuts.endRecording()
+                return nil
+            }
+            if kind.requiresModifier && modOnly == 0 {
+                return nil
+            }
+            shortcuts.update(kind, to: ShortcutBinding(
+                keyCode: event.keyCode,
+                modifierFlags: captured,
+                keyLabel: keyLabel(for: event)
+            ))
+            shortcuts.endRecording()
+            return nil
+
+        default:
+            return event
+        }
+    }
+
+    /// Exactly one of ⌃ / ⌥ / ⇧ / ⌘ device-independent bits set.
+    private func hasExactlyOneModifier(_ modOnly: UInt) -> Bool {
+        let bits: [UInt] = [
+            ShortcutBinding.bitControl,
+            ShortcutBinding.bitOption,
+            ShortcutBinding.bitShift,
+            ShortcutBinding.bitCommand,
+        ]
+        return bits.filter { modOnly & $0 != 0 }.count == 1
+    }
+
+    private func keyLabel(for event: NSEvent) -> String {
+        if let s = SpecialKeyLabel.label(for: event.keyCode) { return s }
+        let raw = (event.charactersIgnoringModifiers ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        return raw.isEmpty ? "Key \(event.keyCode)" : raw
+    }
+}
+
+private enum SpecialKeyLabel {
+    static func label(for kc: UInt16) -> String? {
+        switch kc {
+        case 0x35: return "Esc"
+        case 0x33: return "⌫"
+        case 0x75: return "⌦"
+        case 0x24: return "↩"
+        case 0x4C: return "⌤"
+        case 0x30: return "Tab"
+        case 0x31: return "Space"
+        case 0x7E: return "↑"
+        case 0x7D: return "↓"
+        case 0x7C: return "→"
+        case 0x7B: return "←"
+        case 0x7A: return "F1"
+        case 0x78: return "F2"
+        case 0x63: return "F3"
+        case 0x76: return "F4"
+        case 0x60: return "F5"
+        case 0x61: return "F6"
+        case 0x62: return "F7"
+        case 0x64: return "F8"
+        case 0x65: return "F9"
+        case 0x6D: return "F10"
+        case 0x67: return "F11"
+        case 0x6F: return "F12"
+        default:   return nil
+        }
+    }
+}

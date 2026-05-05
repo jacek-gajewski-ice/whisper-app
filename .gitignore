@@ -1,0 +1,21 @@
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Built artifacts
+WhisperDictate.app/
+*.zip
+AppIcon.icns
+
+# macOS
+.DS_Store
+
+# Reference material (UI screenshots, design mocks) — local only
+voiceink/
+voiceink-redesign/
+
+# Editor
+.vscode/
+.idea/
+*.swp
