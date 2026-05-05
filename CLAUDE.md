@@ -59,6 +59,46 @@ Why this layout works:
 
 Codesigning: nested `.dylib`/`.so`/binary files have to be signed individually *after* `install_name_tool` invalidates their original signature, *before* the outer bundle signature is applied. `build.sh` does this with a `find ... | while read -r f; codesign --force ...` loop, then a final `codesign --deep` on the `.app`.
 
+## Distribution
+
+Public GitHub repo: <https://github.com/jacek-gajewski-ice/whisper-app>. Releases live at `/releases`; each release attaches a `WhisperDictate.zip` (the prebuilt `.app`).
+
+`.gitignore` excludes:
+- `.build/`, `.swiftpm/`, `Package.resolved` — SPM artifacts
+- `WhisperDictate.app/`, `*.zip`, `AppIcon.icns` — built outputs
+- `voiceink/`, `voiceink-redesign/` — UI reference material (screenshots / mocks of the app we drew design inspiration from). Local-only, never push.
+- `.DS_Store`
+
+Cutting a new release:
+
+```bash
+# 1. Commit any changes
+git commit -am "..."
+git push
+
+# 2. Build + package
+./build.sh
+ditto -c -k --sequesterRsrc --keepParent WhisperDictate.app WhisperDictate.zip
+
+# 3. Tag + release
+git tag -a vX.Y.Z -m "vX.Y.Z"
+git push origin vX.Y.Z
+gh release create vX.Y.Z WhisperDictate.zip --title "vX.Y.Z" --notes "..."
+```
+
+Direct download URL pattern (stable across releases — handy for `curl` / Homebrew cask formulas):
+
+```
+https://github.com/jacek-gajewski-ice/whisper-app/releases/download/vX.Y.Z/WhisperDictate.zip
+```
+
+Recipients still need to strip the quarantine attribute (`xattr -dr com.apple.quarantine /Applications/WhisperDictate.app`) — the bundle is self-signed, so Gatekeeper rejects it on first launch otherwise. Two ways to remove that friction:
+
+1. **Personal Homebrew tap** (free) — publish a `homebrew-whisperdictate` repo with a `Casks/whisperdictate.rb` formula pointing at the GitHub Release. Homebrew auto-strips quarantine when installing via cask, so users just `brew tap` + `brew install --cask`. Self-signed is still fine because cask doesn't enforce notarization for personal taps.
+2. **Apple Developer ID + notarization** ($99/yr) — eliminates the quarantine warning entirely on any install path. Required for the official `homebrew-cask` repo.
+
+Neither is set up yet; if/when adding the tap, remember to bump `version` + `sha256` in the cask formula on every release.
+
 ## Useful commands
 
 ```bash

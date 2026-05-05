@@ -9,11 +9,18 @@ import AppKit
 /// Requires Input Monitoring permission. On first call to
 /// `addGlobalMonitorForEvents` for keyboard events, macOS prompts the user.
 final class PushToTalkMonitor {
+    /// Minimum hold duration before a press is reported. Quick taps shorter
+    /// than this are swallowed so chord-style usage (e.g. ⌥-e for é) doesn't
+    /// trigger a recording cycle on every keystroke.
+    static let holdThreshold: TimeInterval = 0.15
+
     private var globalMonitor: Any?
     private var isHolding = false
     private var paused = false
     private var binding: ShortcutBinding = Defaults.binding(for: .pushToTalk)
     private let log = Log.category("PTT")
+    private var pendingPress: DispatchWorkItem?
+    private var pressFired = false
 
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
@@ -23,14 +30,14 @@ final class PushToTalkMonitor {
         nc.addObserver(forName: .shortcutBindingsChanged,
                        object: nil, queue: .main) { [weak self] _ in
             self?.binding = Defaults.binding(for: .pushToTalk)
-            self?.isHolding = false
+            self?.resetHoldState()
             self?.log.info("PTT binding reloaded")
         }
         nc.addObserver(forName: .shortcutsRecordingChanged,
                        object: nil, queue: .main) { [weak self] note in
             let active = (note.userInfo?["active"] as? Bool) ?? false
             self?.paused = active
-            if active { self?.isHolding = false }
+            if active { self?.resetHoldState() }
         }
     }
 
@@ -54,9 +61,39 @@ final class PushToTalkMonitor {
         let pressed = binding.matches(eventFlags: event.modifierFlags.rawValue)
         if pressed && !isHolding {
             isHolding = true
-            DispatchQueue.main.async { [weak self] in self?.onPress?() }
+            schedulePressAfterHold()
         } else if !pressed && isHolding {
             isHolding = false
+            if pendingPress != nil {
+                // Released before the hold threshold — suppress the whole cycle.
+                pendingPress?.cancel()
+                pendingPress = nil
+            } else if pressFired {
+                pressFired = false
+                DispatchQueue.main.async { [weak self] in self?.onRelease?() }
+            }
+        }
+    }
+
+    private func schedulePressAfterHold() {
+        pendingPress?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingPress = nil
+            guard self.isHolding else { return }
+            self.pressFired = true
+            self.onPress?()
+        }
+        pendingPress = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdThreshold, execute: work)
+    }
+
+    private func resetHoldState() {
+        isHolding = false
+        pendingPress?.cancel()
+        pendingPress = nil
+        if pressFired {
+            pressFired = false
             DispatchQueue.main.async { [weak self] in self?.onRelease?() }
         }
     }
