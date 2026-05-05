@@ -1,15 +1,30 @@
 import SwiftUI
+import AppKit
+
+/// Closes the dashboard SwiftUI auto-opens on launch so the app behaves as a
+/// pure menu-bar agent. Combined with `LSUIElement=YES` in Info.plist this
+/// keeps the Dock and ⌘-Tab clean. The user reopens the dashboard on demand
+/// from the menu-bar dropdown.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        DispatchQueue.main.async {
+            for window in NSApp.windows where window.canBecomeMain {
+                window.close()
+            }
+        }
+    }
+}
 
 @main
 struct WhisperDictateApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var controller = DictationController()
     @StateObject private var deviceCatalog = AudioDeviceCatalog()
     @StateObject private var shortcutBindings = ShortcutBindings()
-    @State private var shortcuts: ShortcutManager?
 
     var body: some Scene {
         // Primary window: redesigned dashboard with sidebar + per-page detail.
-        // Push-to-talk binding is configurable; defaults to ⌥.
+        // Hidden on launch by AppDelegate; user reopens via the menu-bar dropdown.
         WindowGroup("WhisperDictate", id: "WhisperDictate") {
             DashboardWindow()
                 .environmentObject(controller)
@@ -17,13 +32,6 @@ struct WhisperDictateApp: App {
                 .environmentObject(deviceCatalog)
                 .environmentObject(shortcutBindings)
                 .frame(minWidth: 960, minHeight: 640)
-                .onAppear {
-                    if shortcuts == nil {
-                        let mgr = ShortcutManager(controller: controller)
-                        mgr.start()
-                        shortcuts = mgr
-                    }
-                }
         }
         .defaultSize(width: 1080, height: 720)
         .commands {

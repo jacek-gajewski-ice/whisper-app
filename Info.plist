@@ -24,6 +24,8 @@
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>WhisperDictate needs microphone access to record speech for transcription.</string>
     <key>NSHighResolutionCapable</key>

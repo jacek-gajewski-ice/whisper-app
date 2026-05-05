@@ -37,6 +37,7 @@ final class DictationController: ObservableObject {
     private let transcriber = Transcriber()
     private let paster = Paster()
     private let pttMonitor = PushToTalkMonitor()
+    private var shortcuts: ShortcutManager?
     private let log = Log.category("Controller")
     let history = HistoryStore()
     private var recordingStart: Date?
@@ -52,6 +53,9 @@ final class DictationController: ObservableObject {
         pttMonitor.onPress = { [weak self] in self?.handlePttPress() }
         pttMonitor.onRelease = { [weak self] in self?.handlePttRelease() }
         pttMonitor.start()
+        let mgr = ShortcutManager(controller: self)
+        mgr.start()
+        shortcuts = mgr
     }
 
     func toggle() {
