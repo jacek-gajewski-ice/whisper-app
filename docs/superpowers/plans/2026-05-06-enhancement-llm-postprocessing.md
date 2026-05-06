@@ -6,7 +6,7 @@
 
 **Architecture:** New `Enhancement/` module with a stateless `EnhancementProvider` protocol + 4 client implementations (3 of them HTTP, 1 subprocess), an `EnhancementService` orchestrator that owns prompt-building, retry/backoff, rate-limit, and cancellation, and a `PromptStore` for CRUD over `CustomPrompt`s persisted to UserDefaults. The pipeline is inserted between `Transcriber.transcribe(...)` and `recordHistory + handleResult` in `DictationController`. UI splits into two panels: `Enhancement` (creative — prompt management + master toggle + test/debug) and `AIProviders` (wiring — keys, models, test connection).
 
-**Tech Stack:** Swift 5.9, SwiftUI, SwiftPM, AppKit, AVFoundation, ApplicationServices (AX), Security (Keychain SecItem), Foundation `URLSession` async APIs, `Process` for the CLI provider, XCTest for tests.
+**Tech Stack:** Swift 6 toolchain (executable target on Swift 5 language mode), SwiftUI, SwiftPM, AppKit, AVFoundation, ApplicationServices (AX), Security (Keychain SecItem), Foundation `URLSession` async APIs, `Process` for the CLI provider, **swift-testing** for tests (CLT-only setup — see Testing framework section below).
 
 ---
 
@@ -14,11 +14,52 @@
 
 - **Always run from the repo root** unless otherwise stated. Repo root = `/Users/gajewskij/Projects/whisper-app`.
 - **Build verification command** (used after most code changes): `swift build 2>&1 | tail -50`. Expect zero errors. Warnings about deprecated symbols are pre-existing — ignore unless you introduced new ones.
-- **Test verification command:** `swift test 2>&1 | tail -80`. Initially zero tests; later N passing. Expected counts are noted per task.
+- **Test verification command:** `./scripts/test.sh 2>&1 | tail -80`. **Always use the wrapper** — plain `swift test` silently no-ops on this CLT-only setup (see Testing framework below). Initially zero tests; later N passing. Expected counts are noted per task.
 - **Commit cadence:** every task ends with a commit. Commit messages stay short, in present tense, no Claude attribution (per project CLAUDE.md).
 - **DRY/YAGNI:** if the spec didn't ask for it, don't build it. The §16 "Out of scope" list is binding.
 - **Testing scope:** §14 of the spec is the contract. Pure-logic units are TDD'd (OutputFilter, PromptStore, buildSystemMessage, retry behaviour, provider clients via `URLProtocol` stub). UI, AppKit glue, and `DictationController` integration are tested by manual smoke (§5 of this plan).
 - **File reads:** before editing any existing file, `Read` the current contents — line numbers in this plan are approximate at the time of writing and may have drifted.
+
+### Testing framework
+
+The dev machine has Command Line Tools 26 but **no full Xcode**. CLT does not ship `XCTest.framework` for macOS, but it does ship Apple's modern **swift-testing** framework (`Testing.framework`). All tests in this plan use swift-testing:
+
+```swift
+import Testing
+@testable import WhisperDictate
+
+@Test func name_in_snake_case() {
+    #expect(value == expected)
+}
+
+// For tests that share mutable static state (e.g. URLProtocolStub), wrap them
+// in a serialized suite so they don't run in parallel and clobber each other:
+@Suite(.serialized) struct FooTests {
+    init() { URLProtocolStub.reset() }   // runs before each @Test in the suite
+
+    @Test func happy_path() async throws {
+        // ...
+    }
+}
+```
+
+**Translation cheatsheet** (if you encounter XCTest patterns in unrelated code):
+
+| XCTest | swift-testing |
+|---|---|
+| `final class T: XCTestCase` | `@Suite struct T` (or just top-level `@Test` funcs) |
+| `func test_x()` | `@Test func x()` |
+| `setUp()` / `tearDown()` | suite struct's `init()` / `deinit` |
+| `XCTAssertEqual(a, b)` | `#expect(a == b)` |
+| `XCTAssertTrue(x)` | `#expect(x)` |
+| `XCTAssertFalse(x)` | `#expect(!x)` |
+| `XCTAssertNil(x)` | `#expect(x == nil)` |
+| `XCTFail("msg")` | `Issue.record("msg")` |
+| `do { try x; XCTFail(...) } catch ... { }` | `await #expect(throws: ErrorType.self) { try await x }` |
+
+The `scripts/test.sh` wrapper passes the framework search paths swift-testing needs at link time + dyld time. Plain `swift test` builds the test bundle but silently never executes it on this setup, so always invoke tests via the wrapper.
+
+`Package.swift` is on `swift-tools-version: 6.0`. The executable target is pinned to `.swiftLanguageMode(.v5)` to avoid bringing the existing app code under Swift 6 strict concurrency (orthogonal to this plan). Test target uses Swift 6 mode for swift-testing.
 
 ---
 
@@ -74,67 +115,21 @@
 
 ---
 
-### Task 0: Scaffold the test target
+### Task 0: Scaffold the test target — ✅ COMPLETE (commit `9f0b811`)
 
-**Files:**
-- Modify: `Package.swift`
-- Create: `Tests/WhisperDictateTests/SmokeTest.swift`
+Shipped during plan setup before subagent dispatch began. Recorded here for completeness:
 
-The codebase has no tests today. We need a working `swift test` before any TDD task makes sense.
+- `Package.swift` bumped to `swift-tools-version: 6.0`. Executable target pinned to `.swiftLanguageMode(.v5)` to keep existing code on Swift 5 strict-concurrency rules. Test target uses `.unsafeFlags(["-F", "/Library/Developer/CommandLineTools/Library/Developer/Frameworks"])` so `import Testing` resolves at compile time.
+- `Tests/WhisperDictateTests/SmokeTest.swift` proves the test bundle links + executes via swift-testing.
+- `scripts/test.sh` wraps `swift test` with the runtime rpath flags swift-testing needs on a CLT-only setup. **All subsequent tasks invoke `./scripts/test.sh`, never `swift test` directly** — plain `swift test` silently no-ops on this machine because SwiftPM's test launcher ignores Package.swift's linker settings during the helper-invocation phase.
 
-- [ ] **Step 1: Update `Package.swift` to add a test target**
-
-Replace the file contents with:
-
-```swift
-// swift-tools-version: 5.9
-import PackageDescription
-
-let package = Package(
-    name: "WhisperDictate",
-    platforms: [.macOS(.v14)],
-    products: [
-        .executable(name: "WhisperDictate", targets: ["WhisperDictate"])
-    ],
-    targets: [
-        .executableTarget(
-            name: "WhisperDictate",
-            path: "Sources/WhisperDictate"
-        ),
-        .testTarget(
-            name: "WhisperDictateTests",
-            dependencies: ["WhisperDictate"],
-            path: "Tests/WhisperDictateTests"
-        )
-    ]
-)
-```
-
-- [ ] **Step 2: Create a smoke test that proves the test bundle links**
-
-```swift
-// Tests/WhisperDictateTests/SmokeTest.swift
-import XCTest
-@testable import WhisperDictate
-
-final class SmokeTest: XCTestCase {
-    func test_subsystem_constant_is_expected_value() {
-        XCTAssertEqual(Log.subsystem, "com.gajewskij.WhisperDictate")
-    }
-}
-```
-
-- [ ] **Step 3: Run `swift test`**
-
-Run: `swift test 2>&1 | tail -20`
-Expected: `Test Suite 'All tests' passed`, 1 test executed. If linking against the executable target fails (rare), fall back to splitting `WhisperDictate` into a `library` target + a thin executable shim — but try the testTarget-against-executable path first; it works in current SPM.
-
-- [ ] **Step 4: Commit**
+If you're an implementer and you need to verify the wrapper still works:
 
 ```bash
-git add Package.swift Tests/WhisperDictateTests/SmokeTest.swift
-git commit -m "Add SwiftPM test target with smoke test"
+./scripts/test.sh 2>&1 | tail -8
 ```
+
+Expected: `✔ Test run with 1 test in 0 suites passed`.
 
 ---
 
@@ -150,28 +145,27 @@ Pure regex function. Verbatim from VoiceInk's `AIEnhancementOutputFilter`. Strip
 
 ```swift
 // Tests/WhisperDictateTests/OutputFilterTests.swift
-import XCTest
+import Testing
 @testable import WhisperDictate
 
-final class OutputFilterTests: XCTestCase {
-    func test_passes_through_text_without_tags() {
-        XCTAssertEqual(OutputFilter.filter("Hello world."), "Hello world.")
+@Suite struct OutputFilterTests {
+    @Test func passes_through_text_without_tags() {
+        #expect(OutputFilter.filter("Hello world.") == "Hello world.")
     }
 
-    func test_strips_thinking_block() {
-        let input = "<thinking>scratch</thinking>Hello."
-        XCTAssertEqual(OutputFilter.filter(input), "Hello.")
+    @Test func strips_thinking_block() {
+        #expect(OutputFilter.filter("<thinking>scratch</thinking>Hello.") == "Hello.")
     }
 
-    func test_strips_think_block() {
-        XCTAssertEqual(OutputFilter.filter("<think>x</think>ok"), "ok")
+    @Test func strips_think_block() {
+        #expect(OutputFilter.filter("<think>x</think>ok") == "ok")
     }
 
-    func test_strips_reasoning_block() {
-        XCTAssertEqual(OutputFilter.filter("<reasoning>r</reasoning>ok"), "ok")
+    @Test func strips_reasoning_block() {
+        #expect(OutputFilter.filter("<reasoning>r</reasoning>ok") == "ok")
     }
 
-    func test_strips_multiline_block() {
+    @Test func strips_multiline_block() {
         let input = """
         <thinking>
         line 1
@@ -179,23 +173,22 @@ final class OutputFilterTests: XCTestCase {
         </thinking>
         Final answer.
         """
-        XCTAssertEqual(OutputFilter.filter(input), "Final answer.")
+        #expect(OutputFilter.filter(input) == "Final answer.")
     }
 
-    func test_strips_multiple_blocks() {
-        let input = "<thinking>a</thinking>X<think>b</think>Y"
-        XCTAssertEqual(OutputFilter.filter(input), "XY")
+    @Test func strips_multiple_blocks() {
+        #expect(OutputFilter.filter("<thinking>a</thinking>X<think>b</think>Y") == "XY")
     }
 
-    func test_trims_outer_whitespace() {
-        XCTAssertEqual(OutputFilter.filter("\n\n  Hello.  \n"), "Hello.")
+    @Test func trims_outer_whitespace() {
+        #expect(OutputFilter.filter("\n\n  Hello.  \n") == "Hello.")
     }
 }
 ```
 
 - [ ] **Step 2: Run tests — expect failures**
 
-Run: `swift test --filter OutputFilterTests 2>&1 | tail -30`
+Run: `./scripts/test.sh --filter OutputFilterTests 2>&1 | tail -30`
 Expected: compile error ("`OutputFilter` not found") or all tests fail.
 
 - [ ] **Step 3: Implement `OutputFilter`**
@@ -231,7 +224,7 @@ enum OutputFilter {
 
 - [ ] **Step 4: Run tests — expect pass**
 
-Run: `swift test --filter OutputFilterTests 2>&1 | tail -20`
+Run: `./scripts/test.sh --filter OutputFilterTests 2>&1 | tail -20`
 Expected: 7 tests pass.
 
 - [ ] **Step 5: Commit**
@@ -740,55 +733,54 @@ CRUD over `[CustomPrompt]`, persisted to UserDefaults JSON. First-launch seeding
 
 ```swift
 // Tests/WhisperDictateTests/PromptStoreTests.swift
-import XCTest
+import Testing
+import Foundation
 @testable import WhisperDictate
 
-final class PromptStoreTests: XCTestCase {
-    private var defaults: UserDefaults!
-    private let suiteName = "WhisperDictate.PromptStoreTests"
+/// PromptStore is `@MainActor`-isolated; mark the suite the same and serialize
+/// since each test mutates a UserDefaults suite that all tests share.
+@MainActor
+@Suite(.serialized) struct PromptStoreTests {
+    let defaults: UserDefaults
+    static let suiteName = "WhisperDictate.PromptStoreTests"
 
-    override func setUp() {
-        super.setUp()
-        defaults = UserDefaults(suiteName: suiteName)!
-        defaults.removePersistentDomain(forName: suiteName)
+    init() {
+        let d = UserDefaults(suiteName: Self.suiteName)!
+        d.removePersistentDomain(forName: Self.suiteName)
+        self.defaults = d
     }
 
-    override func tearDown() {
-        defaults.removePersistentDomain(forName: suiteName)
-        super.tearDown()
-    }
-
-    func test_first_launch_seeds_all_predefined_prompts() {
+    @Test func first_launch_seeds_all_predefined_prompts() {
         let store = PromptStore(defaults: defaults)
-        XCTAssertEqual(store.prompts.count, SeededPrompts.all.count)
-        XCTAssertTrue(store.prompts.allSatisfy { $0.isPredefined })
+        #expect(store.prompts.count == SeededPrompts.all.count)
+        #expect(store.prompts.allSatisfy { $0.isPredefined })
     }
 
-    func test_first_launch_selects_default_prompt() {
+    @Test func first_launch_selects_default_prompt() {
         let store = PromptStore(defaults: defaults)
-        XCTAssertEqual(store.selectedPromptId, PredefinedPromptIds.default)
+        #expect(store.selectedPromptId == PredefinedPromptIds.default)
     }
 
-    func test_round_trip_persists_custom_prompts() {
+    @Test func round_trip_persists_custom_prompts() {
         let store1 = PromptStore(defaults: defaults)
         let custom = CustomPrompt(title: "Pirate", systemText: "Yarr.", icon: "flag")
         store1.add(custom)
         let store2 = PromptStore(defaults: defaults)
-        XCTAssertTrue(store2.prompts.contains { $0.title == "Pirate" })
+        #expect(store2.prompts.contains { $0.title == "Pirate" })
     }
 
-    func test_edited_seed_marks_customized_and_survives_reseed() {
+    @Test func edited_seed_marks_customized_and_survives_reseed() {
         let store1 = PromptStore(defaults: defaults)
         var email = store1.prompts.first { $0.id == PredefinedPromptIds.email }!
         email.systemText = "MY EDIT"
         store1.update(email)
         let store2 = PromptStore(defaults: defaults)  // simulates relaunch
         let reloaded = store2.prompts.first { $0.id == PredefinedPromptIds.email }!
-        XCTAssertEqual(reloaded.systemText, "MY EDIT")
-        XCTAssertTrue(reloaded.isCustomized)
+        #expect(reloaded.systemText == "MY EDIT")
+        #expect(reloaded.isCustomized)
     }
 
-    func test_unedited_seed_picks_up_latest_definition_on_reseed() {
+    @Test func unedited_seed_picks_up_latest_definition_on_reseed() throws {
         // Save an old version of a seed (different title/systemText, NOT customized).
         let stale = CustomPrompt(
             id: PredefinedPromptIds.default,
@@ -798,17 +790,17 @@ final class PromptStoreTests: XCTestCase {
             isPredefined: true,
             isCustomized: false
         )
-        let data = try! JSONEncoder().encode([stale])
+        let data = try JSONEncoder().encode([stale])
         defaults.set(data, forKey: Defaults.enhancementCustomPromptsKey)
 
         let store = PromptStore(defaults: defaults)
         let reloaded = store.prompts.first { $0.id == PredefinedPromptIds.default }!
         let seed = SeededPrompts.all.first { $0.id == PredefinedPromptIds.default }!
-        XCTAssertEqual(reloaded.title, seed.title)
-        XCTAssertEqual(reloaded.systemText, seed.systemText)
+        #expect(reloaded.title == seed.title)
+        #expect(reloaded.systemText == seed.systemText)
     }
 
-    func test_reset_to_default_reverts_seed_and_clears_customized_flag() {
+    @Test func reset_to_default_reverts_seed_and_clears_customized_flag() {
         let store = PromptStore(defaults: defaults)
         var email = store.prompts.first { $0.id == PredefinedPromptIds.email }!
         email.systemText = "edited"
@@ -816,36 +808,36 @@ final class PromptStoreTests: XCTestCase {
         store.resetToDefault(id: PredefinedPromptIds.email)
         let reset = store.prompts.first { $0.id == PredefinedPromptIds.email }!
         let seed = SeededPrompts.all.first { $0.id == PredefinedPromptIds.email }!
-        XCTAssertEqual(reset.systemText, seed.systemText)
-        XCTAssertFalse(reset.isCustomized)
+        #expect(reset.systemText == seed.systemText)
+        #expect(!reset.isCustomized)
     }
 
-    func test_delete_removes_custom_prompt() {
+    @Test func delete_removes_custom_prompt() {
         let store = PromptStore(defaults: defaults)
         let custom = CustomPrompt(title: "Pirate", systemText: "Yarr.", icon: "flag")
         store.add(custom)
         store.delete(id: custom.id)
-        XCTAssertFalse(store.prompts.contains { $0.id == custom.id })
+        #expect(!store.prompts.contains { $0.id == custom.id })
     }
 
-    func test_setActive_persists() {
+    @Test func setActive_persists() {
         let store1 = PromptStore(defaults: defaults)
         store1.setActive(id: PredefinedPromptIds.slack)
         let store2 = PromptStore(defaults: defaults)
-        XCTAssertEqual(store2.selectedPromptId, PredefinedPromptIds.slack)
+        #expect(store2.selectedPromptId == PredefinedPromptIds.slack)
     }
 
-    func test_setActive_to_missing_id_falls_back_to_default_seed() {
+    @Test func setActive_to_missing_id_falls_back_to_default_seed() {
         let store = PromptStore(defaults: defaults)
         store.setActive(id: UUID())
-        XCTAssertEqual(store.selectedPromptId, PredefinedPromptIds.default)
+        #expect(store.selectedPromptId == PredefinedPromptIds.default)
     }
 }
 ```
 
 - [ ] **Step 2: Run tests — expect all to fail (compile error: PromptStore not defined)**
 
-Run: `swift test --filter PromptStoreTests 2>&1 | tail -20`
+Run: `./scripts/test.sh --filter PromptStoreTests 2>&1 | tail -20`
 
 - [ ] **Step 3: Implement `PromptStore`**
 
@@ -959,7 +951,7 @@ final class PromptStore: ObservableObject {
 
 - [ ] **Step 4: Run tests — expect pass**
 
-Run: `swift test --filter PromptStoreTests 2>&1 | tail -20`
+Run: `./scripts/test.sh --filter PromptStoreTests 2>&1 | tail -20`
 Expected: 9 tests pass.
 
 - [ ] **Step 5: Commit**
@@ -989,15 +981,15 @@ import Foundation
 ///     let cfg = URLSessionConfiguration.ephemeral
 ///     cfg.protocolClasses = [URLProtocolStub.self]
 ///     let session = URLSession(configuration: cfg)
-final class URLProtocolStub: URLProtocol {
+final class URLProtocolStub: URLProtocol, @unchecked Sendable {
     struct Stub {
         let data: Data?
         let response: HTTPURLResponse?
         let error: Error?
     }
 
-    static var stubs: [(URLRequest) -> Stub?] = []
-    static var requests: [URLRequest] = []
+    nonisolated(unsafe) static var stubs: [(URLRequest) -> Stub?] = []
+    nonisolated(unsafe) static var requests: [URLRequest] = []
 
     static func reset() {
         stubs.removeAll()
@@ -1078,14 +1070,14 @@ The HTTP shape follows §9.1.
 
 ```swift
 // Tests/WhisperDictateTests/AnthropicClientTests.swift
-import XCTest
+import Testing
+import Foundation
 @testable import WhisperDictate
 
-final class AnthropicClientTests: XCTestCase {
-    override func setUp() { super.setUp(); URLProtocolStub.reset() }
-    override func tearDown() { URLProtocolStub.reset(); super.tearDown() }
+@Suite(.serialized) struct AnthropicClientTests {
+    init() { URLProtocolStub.reset() }
 
-    func test_happy_path_returns_concatenated_text_blocks() async throws {
+    @Test func happy_path_returns_concatenated_text_blocks() async throws {
         URLProtocolStub.stub(json: """
         {"id":"msg_1","content":[
             {"type":"text","text":"Hello, "},
@@ -1094,84 +1086,91 @@ final class AnthropicClientTests: XCTestCase {
         """)
         let client = AnthropicClient(apiKey: "k", session: .stubbed())
         let out = try await client.enhance(systemMessage: "sys", userMessage: "u", model: "claude-haiku-4-5")
-        XCTAssertEqual(out, "Hello, world.")
+        #expect(out == "Hello, world.")
     }
 
-    func test_includes_required_headers_and_body() async throws {
+    @Test func includes_required_headers_and_body() async throws {
         URLProtocolStub.stub(json: #"{"content":[{"type":"text","text":"ok"}]}"#)
         let client = AnthropicClient(apiKey: "secret-key", session: .stubbed())
         _ = try await client.enhance(systemMessage: "S", userMessage: "U", model: "claude-haiku-4-5")
-        let req = URLProtocolStub.requests.last!
-        XCTAssertEqual(req.value(forHTTPHeaderField: "x-api-key"), "secret-key")
-        XCTAssertEqual(req.value(forHTTPHeaderField: "anthropic-version"), "2023-06-01")
-        XCTAssertEqual(req.value(forHTTPHeaderField: "content-type"), "application/json")
+        let req = try #require(URLProtocolStub.requests.last)
+        #expect(req.value(forHTTPHeaderField: "x-api-key") == "secret-key")
+        #expect(req.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01")
+        #expect(req.value(forHTTPHeaderField: "content-type") == "application/json")
         let body = try JSONSerialization.jsonObject(with: req.bodyStreamData()) as! [String: Any]
-        XCTAssertEqual(body["model"] as? String, "claude-haiku-4-5")
-        XCTAssertEqual(body["system"] as? String, "S")
+        #expect(body["model"] as? String == "claude-haiku-4-5")
+        #expect(body["system"] as? String == "S")
         let messages = body["messages"] as! [[String: Any]]
-        XCTAssertEqual(messages.first?["content"] as? String, "U")
+        #expect(messages.first?["content"] as? String == "U")
     }
 
-    func test_401_maps_to_clientError() async {
+    @Test func status_401_maps_to_clientError() async throws {
         URLProtocolStub.stub(json: #"{"error":"unauthorized"}"#, status: 401)
         let client = AnthropicClient(apiKey: "k", session: .stubbed())
+        await #expect(throws: EnhancementError.self) {
+            _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "m")
+        }
+        // Re-run to inspect the case payload (assertions inside the closure aren't exposed).
         do {
             _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "m")
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            if case .clientError(let code, _) = err { XCTAssertEqual(code, 401) }
-            else { XCTFail("unexpected: \(err)") }
+            if case .clientError(let code, _) = err {
+                #expect(code == 401)
+            } else {
+                Issue.record("unexpected: \(err)")
+            }
         } catch {
-            XCTFail("unexpected: \(error)")
+            Issue.record("unexpected: \(error)")
         }
     }
 
-    func test_429_maps_to_rateLimit() async {
+    @Test func status_429_maps_to_rateLimit() async {
         URLProtocolStub.stub(json: #"{"error":"rate"}"#, status: 429)
         let client = AnthropicClient(apiKey: "k", session: .stubbed())
         do {
             _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "m")
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            XCTAssertEqual(err, .rateLimitExceeded)
-        } catch { XCTFail("unexpected: \(error)") }
+            #expect(err == .rateLimitExceeded)
+        } catch { Issue.record("unexpected: \(error)") }
     }
 
-    func test_500_maps_to_serverError() async {
+    @Test func status_500_maps_to_serverError() async {
         URLProtocolStub.stub(json: #"{"error":"boom"}"#, status: 500)
         let client = AnthropicClient(apiKey: "k", session: .stubbed())
         do {
             _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "m")
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            if case .serverError(let code, _) = err { XCTAssertEqual(code, 500) }
-            else { XCTFail("unexpected: \(err)") }
-        } catch { XCTFail("unexpected: \(error)") }
+            if case .serverError(let code, _) = err { #expect(code == 500) }
+            else { Issue.record("unexpected: \(err)") }
+        } catch { Issue.record("unexpected: \(error)") }
     }
 
-    func test_empty_content_maps_to_invalidResponse() async {
+    @Test func empty_content_maps_to_invalidResponse() async {
         URLProtocolStub.stub(json: #"{"content":[]}"#)
         let client = AnthropicClient(apiKey: "k", session: .stubbed())
         do {
             _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "m")
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            if case .invalidResponse = err {} else { XCTFail("unexpected: \(err)") }
-        } catch { XCTFail("unexpected: \(error)") }
+            if case .invalidResponse = err {} else { Issue.record("unexpected: \(err)") }
+        } catch { Issue.record("unexpected: \(error)") }
     }
 
-    func test_verify_returns_valid_on_200() async {
+    @Test func verify_returns_valid_on_200() async {
         URLProtocolStub.stub(json: #"{"content":[{"type":"text","text":"ok"}]}"#)
         let client = AnthropicClient(apiKey: "k", session: .stubbed())
         let v = await client.verify()
-        XCTAssertTrue(v.isValid)
+        #expect(v.isValid)
     }
 
-    func test_verify_returns_invalid_on_401() async {
+    @Test func verify_returns_invalid_on_401() async {
         URLProtocolStub.stub(json: #"{"error":"u"}"#, status: 401)
         let client = AnthropicClient(apiKey: "k", session: .stubbed())
         let v = await client.verify()
-        XCTAssertFalse(v.isValid)
+        #expect(!v.isValid)
     }
 }
 
@@ -1193,9 +1192,11 @@ private extension URLRequest {
 }
 ```
 
+> **Note on `status_401` test:** the test runs the request twice — once via `#expect(throws:)` to assert the error type, then again in a manual do/catch to inspect the associated value (`code == 401`). swift-testing's `#expect(throws:)` only confirms type, not payload. The manual do/catch + `Issue.record` pattern is how we check the case's associated values. The same pattern applies in OpenAI/Ollama tests below.
+
 - [ ] **Step 2: Run tests — expect failures**
 
-Run: `swift test --filter AnthropicClientTests 2>&1 | tail -10`
+Run: `./scripts/test.sh --filter AnthropicClientTests 2>&1 | tail -10`
 
 - [ ] **Step 3: Implement `AnthropicClient`**
 
@@ -1299,7 +1300,7 @@ enum ProviderHTTP {
 
 - [ ] **Step 4: Run tests — expect pass**
 
-Run: `swift test --filter AnthropicClientTests 2>&1 | tail -20`
+Run: `./scripts/test.sh --filter AnthropicClientTests 2>&1 | tail -20`
 Expected: 8 tests pass.
 
 - [ ] **Step 5: Commit**
@@ -1323,82 +1324,81 @@ Serves both OpenAI and OpenRouter (different `baseURL` and one extra header set)
 
 ```swift
 // Tests/WhisperDictateTests/OpenAIChatClientTests.swift
-import XCTest
+import Testing
+import Foundation
 @testable import WhisperDictate
 
-final class OpenAIChatClientTests: XCTestCase {
-    override func setUp() { super.setUp(); URLProtocolStub.reset() }
-    override func tearDown() { URLProtocolStub.reset(); super.tearDown() }
+@Suite(.serialized) struct OpenAIChatClientTests {
+    init() { URLProtocolStub.reset() }
 
     private func okJSON(_ text: String) -> String {
         #"{"choices":[{"message":{"role":"assistant","content":"\#(text)"}}]}"#
     }
 
-    func test_happy_path_returns_assistant_content() async throws {
+    @Test func happy_path_returns_assistant_content() async throws {
         URLProtocolStub.stub(json: okJSON("Hello."))
         let client = OpenAIChatClient.openAI(apiKey: "k", session: .stubbed())
         let out = try await client.enhance(systemMessage: "s", userMessage: "u", model: "gpt-4.1-mini")
-        XCTAssertEqual(out, "Hello.")
+        #expect(out == "Hello.")
     }
 
-    func test_uses_temperature_03_for_non_gpt5() async throws {
+    @Test func uses_temperature_03_for_non_gpt5() async throws {
         URLProtocolStub.stub(json: okJSON("ok"))
         let client = OpenAIChatClient.openAI(apiKey: "k", session: .stubbed())
         _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "gpt-4.1")
-        let body = try JSONSerialization.jsonObject(
-            with: URLProtocolStub.requests.last!.bodyStreamData()) as! [String: Any]
-        XCTAssertEqual(body["temperature"] as? Double, 0.3)
+        let req = try #require(URLProtocolStub.requests.last)
+        let body = try JSONSerialization.jsonObject(with: req.bodyStreamData()) as! [String: Any]
+        #expect(body["temperature"] as? Double == 0.3)
     }
 
-    func test_uses_temperature_1_for_gpt5_family() async throws {
+    @Test func uses_temperature_1_for_gpt5_family() async throws {
         URLProtocolStub.stub(json: okJSON("ok"))
         let client = OpenAIChatClient.openAI(apiKey: "k", session: .stubbed())
         _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "gpt-5-mini")
-        let body = try JSONSerialization.jsonObject(
-            with: URLProtocolStub.requests.last!.bodyStreamData()) as! [String: Any]
-        XCTAssertEqual(body["temperature"] as? Double, 1.0)
+        let req = try #require(URLProtocolStub.requests.last)
+        let body = try JSONSerialization.jsonObject(with: req.bodyStreamData()) as! [String: Any]
+        #expect(body["temperature"] as? Double == 1.0)
     }
 
-    func test_openai_uses_bearer_auth_no_referer() async throws {
+    @Test func openai_uses_bearer_auth_no_referer() async throws {
         URLProtocolStub.stub(json: okJSON("ok"))
         let client = OpenAIChatClient.openAI(apiKey: "secret", session: .stubbed())
         _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "gpt-4.1")
-        let req = URLProtocolStub.requests.last!
-        XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer secret")
-        XCTAssertNil(req.value(forHTTPHeaderField: "HTTP-Referer"))
-        XCTAssertEqual(req.url?.absoluteString, "https://api.openai.com/v1/chat/completions")
+        let req = try #require(URLProtocolStub.requests.last)
+        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer secret")
+        #expect(req.value(forHTTPHeaderField: "HTTP-Referer") == nil)
+        #expect(req.url?.absoluteString == "https://api.openai.com/v1/chat/completions")
     }
 
-    func test_openrouter_sets_attribution_headers() async throws {
+    @Test func openrouter_sets_attribution_headers() async throws {
         URLProtocolStub.stub(json: okJSON("ok"))
         let client = OpenAIChatClient.openRouter(apiKey: "k", session: .stubbed())
         _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "openai/gpt-oss-120b")
-        let req = URLProtocolStub.requests.last!
-        XCTAssertEqual(req.value(forHTTPHeaderField: "HTTP-Referer"),
-                       "https://github.com/jacek-gajewski-ice/whisper-app")
-        XCTAssertEqual(req.value(forHTTPHeaderField: "X-Title"), "WhisperDictate")
-        XCTAssertEqual(req.url?.absoluteString, "https://openrouter.ai/api/v1/chat/completions")
+        let req = try #require(URLProtocolStub.requests.last)
+        #expect(req.value(forHTTPHeaderField: "HTTP-Referer") == "https://github.com/jacek-gajewski-ice/whisper-app")
+        #expect(req.value(forHTTPHeaderField: "X-Title") == "WhisperDictate")
+        #expect(req.url?.absoluteString == "https://openrouter.ai/api/v1/chat/completions")
     }
 
-    func test_429_maps_to_rateLimit() async {
+    @Test func status_429_maps_to_rateLimit() async {
         URLProtocolStub.stub(json: #"{"error":"rate"}"#, status: 429)
         let client = OpenAIChatClient.openAI(apiKey: "k", session: .stubbed())
         do {
             _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "gpt-4.1")
-            XCTFail("expected throw")
-        } catch let err as EnhancementError { XCTAssertEqual(err, .rateLimitExceeded) }
-        catch { XCTFail("unexpected: \(error)") }
+            Issue.record("expected throw")
+        } catch let err as EnhancementError { #expect(err == .rateLimitExceeded) }
+        catch { Issue.record("unexpected: \(error)") }
     }
 
-    func test_empty_choices_maps_to_invalidResponse() async {
+    @Test func empty_choices_maps_to_invalidResponse() async {
         URLProtocolStub.stub(json: #"{"choices":[]}"#)
         let client = OpenAIChatClient.openAI(apiKey: "k", session: .stubbed())
         do {
             _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "gpt-4.1")
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            if case .invalidResponse = err {} else { XCTFail("unexpected: \(err)") }
-        } catch { XCTFail("unexpected: \(error)") }
+            if case .invalidResponse = err {} else { Issue.record("unexpected: \(err)") }
+        } catch { Issue.record("unexpected: \(error)") }
     }
 }
 
@@ -1421,7 +1421,7 @@ private extension URLRequest {
 
 - [ ] **Step 2: Run tests — expect failures**
 
-Run: `swift test --filter OpenAIChatClientTests 2>&1 | tail -10`
+Run: `./scripts/test.sh --filter OpenAIChatClientTests 2>&1 | tail -10`
 
 - [ ] **Step 3: Implement `OpenAIChatClient`**
 
@@ -1511,7 +1511,7 @@ struct OpenAIChatClient: EnhancementProvider {
 
 - [ ] **Step 4: Run tests — expect pass**
 
-Run: `swift test --filter OpenAIChatClientTests 2>&1 | tail -20`
+Run: `./scripts/test.sh --filter OpenAIChatClientTests 2>&1 | tail -20`
 Expected: 7 tests pass.
 
 - [ ] **Step 5: Commit**
@@ -1535,53 +1535,53 @@ git commit -m "Add OpenAIChatClient serving OpenAI and OpenRouter"
 
 ```swift
 // Tests/WhisperDictateTests/OllamaClientTests.swift
-import XCTest
+import Testing
+import Foundation
 @testable import WhisperDictate
 
-final class OllamaClientTests: XCTestCase {
-    override func setUp() { super.setUp(); URLProtocolStub.reset() }
-    override func tearDown() { URLProtocolStub.reset(); super.tearDown() }
+@Suite(.serialized) struct OllamaClientTests {
+    init() { URLProtocolStub.reset() }
 
-    func test_chat_happy_path() async throws {
+    @Test func chat_happy_path() async throws {
         URLProtocolStub.stub(json: #"{"message":{"content":"Hi."}}"#)
         let client = OllamaClient(baseURL: URL(string: "http://localhost:11434")!, session: .stubbed())
         let out = try await client.enhance(systemMessage: "s", userMessage: "u", model: "llama3")
-        XCTAssertEqual(out, "Hi.")
+        #expect(out == "Hi.")
     }
 
-    func test_chat_sends_stream_false_and_temperature() async throws {
+    @Test func chat_sends_stream_false_and_temperature() async throws {
         URLProtocolStub.stub(json: #"{"message":{"content":"x"}}"#)
         let client = OllamaClient(baseURL: URL(string: "http://localhost:11434")!, session: .stubbed())
         _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "llama3")
-        let body = try JSONSerialization.jsonObject(
-            with: URLProtocolStub.requests.last!.bodyStreamData()) as! [String: Any]
-        XCTAssertEqual(body["stream"] as? Bool, false)
-        XCTAssertEqual(body["model"] as? String, "llama3")
+        let req = try #require(URLProtocolStub.requests.last)
+        let body = try JSONSerialization.jsonObject(with: req.bodyStreamData()) as! [String: Any]
+        #expect(body["stream"] as? Bool == false)
+        #expect(body["model"] as? String == "llama3")
         let opts = body["options"] as? [String: Any]
-        XCTAssertEqual(opts?["temperature"] as? Double, 0.3)
+        #expect(opts?["temperature"] as? Double == 0.3)
     }
 
-    func test_listModels_parses_tags() async throws {
+    @Test func listModels_parses_tags() async throws {
         URLProtocolStub.stub(json: #"""
         {"models":[{"name":"llama3:latest"},{"name":"mistral:7b"}]}
         """#)
         let client = OllamaClient(baseURL: URL(string: "http://localhost:11434")!, session: .stubbed())
         let names = try await client.listModels()
-        XCTAssertEqual(names, ["llama3:latest", "mistral:7b"])
+        #expect(names == ["llama3:latest", "mistral:7b"])
     }
 
-    func test_verify_returns_valid_on_200_version() async {
+    @Test func verify_returns_valid_on_200_version() async {
         URLProtocolStub.stub(json: #"{"version":"0.1.0"}"#)
         let client = OllamaClient(baseURL: URL(string: "http://localhost:11434")!, session: .stubbed())
         let v = await client.verify()
-        XCTAssertTrue(v.isValid)
+        #expect(v.isValid)
     }
 
-    func test_verify_returns_invalid_when_unreachable() async {
+    @Test func verify_returns_invalid_when_unreachable() async {
         URLProtocolStub.stubError(URLError(.cannotConnectToHost))
         let client = OllamaClient(baseURL: URL(string: "http://localhost:11434")!, session: .stubbed())
         let v = await client.verify()
-        XCTAssertFalse(v.isValid)
+        #expect(!v.isValid)
     }
 }
 
@@ -1604,7 +1604,7 @@ private extension URLRequest {
 
 - [ ] **Step 2: Run tests — expect failures**
 
-Run: `swift test --filter OllamaClientTests 2>&1 | tail -10`
+Run: `./scripts/test.sh --filter OllamaClientTests 2>&1 | tail -10`
 
 - [ ] **Step 3: Implement `OllamaClient`**
 
@@ -1684,7 +1684,7 @@ struct OllamaClient: EnhancementProvider {
 
 - [ ] **Step 4: Run tests — expect pass**
 
-Run: `swift test --filter OllamaClientTests 2>&1 | tail -20`
+Run: `./scripts/test.sh --filter OllamaClientTests 2>&1 | tail -20`
 Expected: 5 tests pass.
 
 - [ ] **Step 5: Commit**
@@ -1708,59 +1708,59 @@ git commit -m "Add OllamaClient with chat, model listing, and verify"
 
 ```swift
 // Tests/WhisperDictateTests/ClaudeCodeCLIClientTests.swift
-import XCTest
+import Testing
 @testable import WhisperDictate
 
-final class ClaudeCodeCLIClientTests: XCTestCase {
+@Suite struct ClaudeCodeCLIClientTests {
     /// `/bin/echo "{{user}}"` echoes the user message verbatim. Tests we
     /// substitute placeholders into argv slots rather than concatenating.
-    func test_echo_substitutes_user_placeholder() async throws {
+    @Test func echo_substitutes_user_placeholder() async throws {
         let client = ClaudeCodeCLIClient(args: ["/bin/echo", "{{user}}"])
         let out = try await client.enhance(systemMessage: "S", userMessage: "Hello, world.", model: "")
-        XCTAssertEqual(out, "Hello, world.")
+        #expect(out == "Hello, world.")
     }
 
-    func test_substitutes_system_placeholder() async throws {
+    @Test func substitutes_system_placeholder() async throws {
         let client = ClaudeCodeCLIClient(args: ["/bin/echo", "{{system}}"])
         let out = try await client.enhance(systemMessage: "SYS", userMessage: "u", model: "")
-        XCTAssertEqual(out, "SYS")
+        #expect(out == "SYS")
     }
 
-    func test_non_zero_exit_maps_to_provider_error() async {
+    @Test func non_zero_exit_maps_to_provider_error() async {
         let client = ClaudeCodeCLIClient(args: ["/usr/bin/false"])
         do {
             _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "")
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            if case .providerError = err {} else { XCTFail("unexpected: \(err)") }
-        } catch { XCTFail("unexpected: \(error)") }
+            if case .providerError = err {} else { Issue.record("unexpected: \(err)") }
+        } catch { Issue.record("unexpected: \(error)") }
     }
 
-    func test_missing_binary_maps_to_notConfigured() async {
+    @Test func missing_binary_maps_to_notConfigured() async {
         let client = ClaudeCodeCLIClient(args: ["/nonexistent/binary-xyz"])
         do {
             _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "")
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            if case .notConfigured = err {} else { XCTFail("unexpected: \(err)") }
-        } catch { XCTFail("unexpected: \(error)") }
+            if case .notConfigured = err {} else { Issue.record("unexpected: \(err)") }
+        } catch { Issue.record("unexpected: \(error)") }
     }
 
-    func test_empty_args_maps_to_notConfigured() async {
+    @Test func empty_args_maps_to_notConfigured() async {
         let client = ClaudeCodeCLIClient(args: [])
         do {
             _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "")
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            if case .notConfigured = err {} else { XCTFail("unexpected: \(err)") }
-        } catch { XCTFail("unexpected: \(error)") }
+            if case .notConfigured = err {} else { Issue.record("unexpected: \(err)") }
+        } catch { Issue.record("unexpected: \(error)") }
     }
 }
 ```
 
 - [ ] **Step 2: Run tests — expect failures**
 
-Run: `swift test --filter ClaudeCodeCLIClientTests 2>&1 | tail -10`
+Run: `./scripts/test.sh --filter ClaudeCodeCLIClientTests 2>&1 | tail -10`
 
 - [ ] **Step 3: Implement `ClaudeCodeCLIClient`**
 
@@ -1869,7 +1869,7 @@ struct ClaudeCodeCLIClient: EnhancementProvider {
 
 - [ ] **Step 4: Run tests — expect pass**
 
-Run: `swift test --filter ClaudeCodeCLIClientTests 2>&1 | tail -20`
+Run: `./scripts/test.sh --filter ClaudeCodeCLIClientTests 2>&1 | tail -20`
 Expected: 5 tests pass.
 
 - [ ] **Step 5: Commit**
@@ -1946,87 +1946,84 @@ We split the orchestrator across two tasks: this one TDDs the pure message-build
 
 ```swift
 // Tests/WhisperDictateTests/EnhancementMessageTests.swift
-import XCTest
+import Testing
 @testable import WhisperDictate
 
-final class EnhancementMessageTests: XCTestCase {
+@Suite struct EnhancementMessageTests {
+    let prompt = CustomPrompt(title: "T", systemText: "Be concise.", icon: "x")
 
-    private let prompt = CustomPrompt(
-        title: "T", systemText: "Be concise.", icon: "x"
-    )
-
-    func test_user_message_wraps_transcript_in_TRANSCRIPT_tag_with_leading_newline() {
+    @Test func user_message_wraps_transcript_in_TRANSCRIPT_tag_with_leading_newline() {
         let user = EnhancementService.buildUserMessage(rawText: "Hello world.")
-        XCTAssertEqual(user, "\n<TRANSCRIPT>\nHello world.\n</TRANSCRIPT>")
+        #expect(user == "\n<TRANSCRIPT>\nHello world.\n</TRANSCRIPT>")
     }
 
-    func test_system_message_with_no_context_is_just_prompt_text() {
+    @Test func system_message_with_no_context_is_just_prompt_text() {
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: [])
-        XCTAssertEqual(sys, "Be concise.")
+        #expect(sys == "Be concise.")
     }
 
-    func test_appends_clipboard_block_when_present() {
+    @Test func appends_clipboard_block_when_present() {
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: nil, clipboardText: "copied text", dictionaryRules: [])
-        XCTAssertTrue(sys.contains("Be concise."))
-        XCTAssertTrue(sys.contains("<CLIPBOARD_CONTEXT>"))
-        XCTAssertTrue(sys.contains("copied text"))
-        XCTAssertTrue(sys.contains("</CLIPBOARD_CONTEXT>"))
+        #expect(sys.contains("Be concise."))
+        #expect(sys.contains("<CLIPBOARD_CONTEXT>"))
+        #expect(sys.contains("copied text"))
+        #expect(sys.contains("</CLIPBOARD_CONTEXT>"))
     }
 
-    func test_omits_clipboard_block_when_empty_string() {
+    @Test func omits_clipboard_block_when_empty_string() {
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: nil, clipboardText: "", dictionaryRules: [])
-        XCTAssertFalse(sys.contains("<CLIPBOARD_CONTEXT>"))
+        #expect(!sys.contains("<CLIPBOARD_CONTEXT>"))
     }
 
-    func test_appends_selected_text_block_when_present() {
+    @Test func appends_selected_text_block_when_present() {
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: "highlight", clipboardText: nil, dictionaryRules: [])
-        XCTAssertTrue(sys.contains("<CURRENTLY_SELECTED_TEXT>"))
-        XCTAssertTrue(sys.contains("highlight"))
-        XCTAssertTrue(sys.contains("</CURRENTLY_SELECTED_TEXT>"))
+        #expect(sys.contains("<CURRENTLY_SELECTED_TEXT>"))
+        #expect(sys.contains("highlight"))
+        #expect(sys.contains("</CURRENTLY_SELECTED_TEXT>"))
     }
 
-    func test_appends_vocabulary_block_when_rules_present() {
+    @Test func appends_vocabulary_block_when_rules_present() {
         let rules = [
             MockDictRule(trigger: "claude code", replacement: "Claude Code"),
             MockDictRule(trigger: "i c e", replacement: "ICE"),
         ]
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: rules)
-        XCTAssertTrue(sys.contains("<CUSTOM_VOCABULARY>"))
-        XCTAssertTrue(sys.contains("claude code -> Claude Code"))
-        XCTAssertTrue(sys.contains("i c e -> ICE"))
-        XCTAssertTrue(sys.contains("</CUSTOM_VOCABULARY>"))
+        #expect(sys.contains("<CUSTOM_VOCABULARY>"))
+        #expect(sys.contains("claude code -> Claude Code"))
+        #expect(sys.contains("i c e -> ICE"))
+        #expect(sys.contains("</CUSTOM_VOCABULARY>"))
     }
 
-    func test_truncates_vocabulary_at_100_rules() {
+    @Test func truncates_vocabulary_at_100_rules() {
         let rules = (0..<150).map { MockDictRule(trigger: "t\($0)", replacement: "r\($0)") }
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: rules)
-        XCTAssertTrue(sys.contains("t99 -> r99"))
-        XCTAssertFalse(sys.contains("t100 -> r100"))
-        XCTAssertTrue(sys.contains("(truncated)"))
+        #expect(sys.contains("t99 -> r99"))
+        #expect(!sys.contains("t100 -> r100"))
+        #expect(sys.contains("(truncated)"))
     }
 
-    func test_orders_blocks_selected_then_clipboard_then_vocab() {
+    @Test func orders_blocks_selected_then_clipboard_then_vocab() throws {
         let rules = [MockDictRule(trigger: "a", replacement: "A")]
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: "S", clipboardText: "C", dictionaryRules: rules)
-        let selIdx = sys.range(of: "<CURRENTLY_SELECTED_TEXT>")!.lowerBound
-        let clipIdx = sys.range(of: "<CLIPBOARD_CONTEXT>")!.lowerBound
-        let vocabIdx = sys.range(of: "<CUSTOM_VOCABULARY>")!.lowerBound
-        XCTAssertLessThan(selIdx, clipIdx)
-        XCTAssertLessThan(clipIdx, vocabIdx)
+        let selIdx = try #require(sys.range(of: "<CURRENTLY_SELECTED_TEXT>")).lowerBound
+        let clipIdx = try #require(sys.range(of: "<CLIPBOARD_CONTEXT>")).lowerBound
+        let vocabIdx = try #require(sys.range(of: "<CUSTOM_VOCABULARY>")).lowerBound
+        #expect(selIdx < clipIdx)
+        #expect(clipIdx < vocabIdx)
     }
 }
 ```
 
 - [ ] **Step 2: Run tests — expect failures**
 
-Run: `swift test --filter EnhancementMessageTests 2>&1 | tail -10`
+Run: `./scripts/test.sh --filter EnhancementMessageTests 2>&1 | tail -10`
 
 - [ ] **Step 3: Implement message-building (file scaffold; dispatch comes in Task 14)**
 
@@ -2092,7 +2089,7 @@ final class EnhancementService: ObservableObject {
 
 - [ ] **Step 4: Run tests — expect pass**
 
-Run: `swift test --filter EnhancementMessageTests 2>&1 | tail -20`
+Run: `./scripts/test.sh --filter EnhancementMessageTests 2>&1 | tail -20`
 Expected: 8 tests pass.
 
 - [ ] **Step 5: Commit**
@@ -2116,11 +2113,11 @@ Adds the dispatch flow, retry-with-backoff, rate-limit gate, cancellation, and `
 
 ```swift
 // Tests/WhisperDictateTests/EnhancementServiceTests.swift
-import XCTest
+import Testing
 @testable import WhisperDictate
 
 @MainActor
-final class EnhancementServiceTests: XCTestCase {
+@Suite struct EnhancementServiceTests {
 
     /// Test double — driven by an array of preset outcomes returned in order.
     final class MockProvider: EnhancementProvider, @unchecked Sendable {
@@ -2139,7 +2136,7 @@ final class EnhancementServiceTests: XCTestCase {
         func verify() async -> (isValid: Bool, message: String?) { (true, nil) }
     }
 
-    func test_happy_path_runs_output_filter() async throws {
+    @Test func happy_path_runs_output_filter() async throws {
         let mock = MockProvider()
         mock.outcomes = [.success("<thinking>x</thinking>Hello.")]
         let service = EnhancementService(retryInitialDelay: 0.001)
@@ -2148,13 +2145,13 @@ final class EnhancementServiceTests: XCTestCase {
             provider: mock, kind: .anthropic, model: "m",
             selectedText: nil, clipboardText: nil, dictionaryRules: []
         )
-        XCTAssertEqual(result.enhancedText, "Hello.")
-        XCTAssertEqual(result.modelName, "m")
-        XCTAssertEqual(result.provider, .anthropic)
-        XCTAssertEqual(result.promptName, "t")
+        #expect(result.enhancedText == "Hello.")
+        #expect(result.modelName == "m")
+        #expect(result.provider == .anthropic)
+        #expect(result.promptName == "t")
     }
 
-    func test_records_last_system_and_user_messages() async throws {
+    @Test func records_last_system_and_user_messages() async throws {
         let mock = MockProvider()
         mock.outcomes = [.success("Hi.")]
         let service = EnhancementService(retryInitialDelay: 0.001)
@@ -2163,12 +2160,12 @@ final class EnhancementServiceTests: XCTestCase {
             provider: mock, kind: .anthropic, model: "m",
             selectedText: nil, clipboardText: nil, dictionaryRules: []
         )
-        XCTAssertTrue(service.lastSystemMessageSent.contains("Be concise."))
-        XCTAssertTrue(service.lastUserMessageSent.contains("<TRANSCRIPT>"))
-        XCTAssertTrue(service.lastUserMessageSent.contains("raw"))
+        #expect(service.lastSystemMessageSent.contains("Be concise."))
+        #expect(service.lastUserMessageSent.contains("<TRANSCRIPT>"))
+        #expect(service.lastUserMessageSent.contains("raw"))
     }
 
-    func test_retries_on_serverError_and_succeeds() async throws {
+    @Test func retries_on_serverError_and_succeeds() async throws {
         let mock = MockProvider()
         mock.outcomes = [
             .failure(.serverError(503, "down")),
@@ -2181,11 +2178,11 @@ final class EnhancementServiceTests: XCTestCase {
             provider: mock, kind: .anthropic, model: "m",
             selectedText: nil, clipboardText: nil, dictionaryRules: []
         )
-        XCTAssertEqual(result.enhancedText, "Hi.")
-        XCTAssertEqual(mock.calls.count, 3)
+        #expect(result.enhancedText == "Hi.")
+        #expect(mock.calls.count == 3)
     }
 
-    func test_retries_on_rateLimitExceeded() async throws {
+    @Test func retries_on_rateLimitExceeded() async throws {
         let mock = MockProvider()
         mock.outcomes = [.failure(.rateLimitExceeded), .success("Hi.")]
         let service = EnhancementService(retryInitialDelay: 0.001)
@@ -2194,10 +2191,10 @@ final class EnhancementServiceTests: XCTestCase {
             provider: mock, kind: .anthropic, model: "m",
             selectedText: nil, clipboardText: nil, dictionaryRules: []
         )
-        XCTAssertEqual(result.enhancedText, "Hi.")
+        #expect(result.enhancedText == "Hi.")
     }
 
-    func test_does_not_retry_clientError_4xx() async {
+    @Test func does_not_retry_clientError_4xx() async {
         let mock = MockProvider()
         mock.outcomes = [.failure(.clientError(400, "bad"))]
         let service = EnhancementService(retryInitialDelay: 0.001)
@@ -2207,14 +2204,14 @@ final class EnhancementServiceTests: XCTestCase {
                 provider: mock, kind: .anthropic, model: "m",
                 selectedText: nil, clipboardText: nil, dictionaryRules: []
             )
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            if case .clientError = err {} else { XCTFail("unexpected: \(err)") }
-            XCTAssertEqual(mock.calls.count, 1)
-        } catch { XCTFail("unexpected: \(error)") }
+            if case .clientError = err {} else { Issue.record("unexpected: \(err)") }
+            #expect(mock.calls.count == 1)
+        } catch { Issue.record("unexpected: \(error)") }
     }
 
-    func test_does_not_retry_notConfigured() async {
+    @Test func does_not_retry_notConfigured() async {
         let mock = MockProvider()
         mock.outcomes = [.failure(.notConfigured("missing key"))]
         let service = EnhancementService(retryInitialDelay: 0.001)
@@ -2224,14 +2221,14 @@ final class EnhancementServiceTests: XCTestCase {
                 provider: mock, kind: .anthropic, model: "m",
                 selectedText: nil, clipboardText: nil, dictionaryRules: []
             )
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            if case .notConfigured = err {} else { XCTFail("unexpected: \(err)") }
-            XCTAssertEqual(mock.calls.count, 1)
-        } catch { XCTFail("unexpected: \(error)") }
+            if case .notConfigured = err {} else { Issue.record("unexpected: \(err)") }
+            #expect(mock.calls.count == 1)
+        } catch { Issue.record("unexpected: \(error)") }
     }
 
-    func test_gives_up_after_max_attempts() async {
+    @Test func gives_up_after_max_attempts() async {
         let mock = MockProvider()
         mock.outcomes = [
             .failure(.serverError(503, "")),
@@ -2245,18 +2242,18 @@ final class EnhancementServiceTests: XCTestCase {
                 provider: mock, kind: .anthropic, model: "m",
                 selectedText: nil, clipboardText: nil, dictionaryRules: []
             )
-            XCTFail("expected throw")
+            Issue.record("expected throw")
         } catch let err as EnhancementError {
-            if case .serverError = err {} else { XCTFail("unexpected: \(err)") }
-            XCTAssertEqual(mock.calls.count, 3)
-        } catch { XCTFail("unexpected: \(error)") }
+            if case .serverError = err {} else { Issue.record("unexpected: \(err)") }
+            #expect(mock.calls.count == 3)
+        } catch { Issue.record("unexpected: \(error)") }
     }
 }
 ```
 
 - [ ] **Step 2: Run tests — expect failures (compile error)**
 
-Run: `swift test --filter EnhancementServiceTests 2>&1 | tail -10`
+Run: `./scripts/test.sh --filter EnhancementServiceTests 2>&1 | tail -10`
 
 - [ ] **Step 3: Implement the orchestrator**
 
@@ -2416,12 +2413,12 @@ final class EnhancementService: ObservableObject {
 
 - [ ] **Step 4: Run tests — expect pass**
 
-Run: `swift test --filter EnhancementServiceTests 2>&1 | tail -30`
+Run: `./scripts/test.sh --filter EnhancementServiceTests 2>&1 | tail -30`
 Expected: 7 tests pass.
 
 - [ ] **Step 5: Run the full suite — confirm nothing regressed**
 
-Run: `swift test 2>&1 | tail -10`
+Run: `./scripts/test.sh 2>&1 | tail -10`
 Expected: all tests pass (≈49 total at this point).
 
 - [ ] **Step 6: Commit**
@@ -3040,7 +3037,7 @@ Expected: success.
 
 - [ ] **Step 7: Run the test suite — confirm nothing regressed**
 
-Run: `swift test 2>&1 | tail -10`
+Run: `./scripts/test.sh 2>&1 | tail -10`
 Expected: all tests pass.
 
 - [ ] **Step 8: Commit**
@@ -3505,7 +3502,7 @@ Expected: success.
 
 - [ ] **Step 4: Run tests**
 
-Run: `swift test 2>&1 | tail -10`
+Run: `./scripts/test.sh 2>&1 | tail -10`
 Expected: all tests still pass.
 
 - [ ] **Step 5: Commit (covers Task 19 + 20)**
@@ -4081,7 +4078,7 @@ Expected: success. If it errors about `controller.enhancementService` not being 
 
 - [ ] **Step 5: Run tests**
 
-Run: `swift test 2>&1 | tail -10`
+Run: `./scripts/test.sh 2>&1 | tail -10`
 Expected: all tests still pass.
 
 - [ ] **Step 6: Commit**
@@ -4139,7 +4136,7 @@ Per §14 of the spec, manual smoke-test before declaring v1 done. This task has 
 
 - [ ] **Step 1: Full build + test pass**
 
-Run: `swift test 2>&1 | tail -15`
+Run: `./scripts/test.sh 2>&1 | tail -15`
 Expected: all tests pass (≈49 expected).
 
 Run: `./build.sh 2>&1 | tail -5`
