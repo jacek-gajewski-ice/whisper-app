@@ -12,6 +12,26 @@ struct AnthropicClient: EnhancementProvider {
     }
 
     func enhance(systemMessage: String, userMessage: String, model: String) async throws -> String {
+        try await enhance(systemMessage: systemMessage, userMessage: userMessage,
+                          model: model, maxTokens: 4096)
+    }
+
+    func verify() async -> (isValid: Bool, message: String?) {
+        do {
+            _ = try await enhance(systemMessage: "ping", userMessage: "ping",
+                                  model: EnhancementProviderKind.anthropic.defaultModel,
+                                  maxTokens: 1)
+            return (true, nil)
+        } catch {
+            return (false, (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
+    // Internal implementation that accepts an explicit token budget.
+    // The protocol-satisfying overload above defaults to 4096;
+    // verify() passes 1 to keep the probe cheap.
+    func enhance(systemMessage: String, userMessage: String,
+                 model: String, maxTokens: Int) async throws -> String {
         guard !apiKey.isEmpty else {
             throw EnhancementError.notConfigured("Anthropic API key missing")
         }
@@ -24,7 +44,7 @@ struct AnthropicClient: EnhancementProvider {
 
         let body: [String: Any] = [
             "model": model,
-            "max_tokens": 4096,
+            "max_tokens": maxTokens,
             "system": systemMessage,
             "messages": [
                 ["role": "user", "content": userMessage]
@@ -48,16 +68,6 @@ struct AnthropicClient: EnhancementProvider {
         }
         return text
     }
-
-    func verify() async -> (isValid: Bool, message: String?) {
-        do {
-            _ = try await enhance(systemMessage: "ping", userMessage: "ping",
-                                  model: EnhancementProviderKind.anthropic.defaultModel)
-            return (true, nil)
-        } catch {
-            return (false, (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
-        }
-    }
 }
 
 /// Shared HTTP helpers used by AnthropicClient, OpenAIChatClient, OllamaClient.
@@ -67,11 +77,11 @@ enum ProviderHTTP {
             return try await session.data(for: req)
         } catch let urlError as URLError {
             switch urlError.code {
-            case .cancelled:        throw EnhancementError.cancelled
-            case .timedOut:         throw EnhancementError.timeout
-            case .notConnectedToInternet, .networkConnectionLost,
-                 .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
-                throw EnhancementError.networkError(urlError.localizedDescription)
+            case .cancelled: throw EnhancementError.cancelled
+            case .timedOut:  throw EnhancementError.timeout
+            case .appTransportSecurityRequiresSecureConnection:
+                throw EnhancementError.notConfigured(
+                    "ATS blocked the request — check Info.plist or endpoint URL")
             default:
                 throw EnhancementError.networkError(urlError.localizedDescription)
             }

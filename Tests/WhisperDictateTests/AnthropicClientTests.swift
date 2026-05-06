@@ -33,8 +33,12 @@ import Foundation
     }
 
     @Test func status_401_maps_to_clientError() async throws {
+        // Two stubs: #expect(throws:) consumes the first by calling the closure
+        // exactly once; the do/catch below consumes the second to inspect the
+        // case payload (swift-testing does not expose the thrown error from
+        // #expect(throws:)).
         URLProtocolStub.stub(json: #"{"error":"unauthorized"}"#, status: 401)
-        URLProtocolStub.stub(json: #"{"error":"unauthorized"}"#, status: 401)  // for second invocation below
+        URLProtocolStub.stub(json: #"{"error":"unauthorized"}"#, status: 401)
         let client = AnthropicClient(apiKey: "k", session: .stubbed())
         await #expect(throws: EnhancementError.self) {
             _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "m")
