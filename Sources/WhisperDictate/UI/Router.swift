@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum Route: String, CaseIterable, Identifiable {
-    case dashboard, transcribe, history, models, enhancement
+    case dashboard, transcribe, history, models, enhancement, aiProviders
     case permissions, audio, dictionary, settings
 
     var id: String { rawValue }
@@ -13,6 +13,7 @@ enum Route: String, CaseIterable, Identifiable {
         case .history:     return "History"
         case .models:      return "AI Models"
         case .enhancement: return "Enhancement"
+        case .aiProviders: return "AI Providers"
         case .permissions: return "Permissions"
         case .audio:       return "Audio Input"
         case .dictionary:  return "Dictionary"
@@ -22,7 +23,6 @@ enum Route: String, CaseIterable, Identifiable {
 
     var sidebarLabel: String { title }
 
-    /// SF Symbols mapping for the sidebar icons (Lucide → SF Symbols).
     var symbol: String {
         switch self {
         case .dashboard:   return "square.grid.2x2"
@@ -30,6 +30,7 @@ enum Route: String, CaseIterable, Identifiable {
         case .history:     return "clock"
         case .models:      return "cpu"
         case .enhancement: return "sparkles"
+        case .aiProviders: return "bolt.horizontal.circle"
         case .permissions: return "shield"
         case .audio:       return "headphones"
         case .dictionary:  return "book.closed"

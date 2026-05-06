@@ -40,6 +40,7 @@ struct DashboardWindow: View {
         case .history:      HistoryPanel()
         case .models:       ModelsPanel()
         case .enhancement:  EnhancementPanel()
+        case .aiProviders:  AIProvidersPanel()
         case .permissions:  PermissionsPanel()
         case .audio:        AudioInputPanel()
         case .dictionary:   DictionaryPanel()
