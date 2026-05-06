@@ -73,7 +73,7 @@ struct DashboardPanel: View {
                             .monospacedDigit()
                             .foregroundStyle(Color.dsText3)
                             .frame(width: 48, alignment: .leading)
-                        Text(row.text)
+                        Text(row.displayText)
                             .font(.system(size: 12))
                             .foregroundStyle(Color.dsText)
                             .lineLimit(1)
@@ -84,7 +84,7 @@ struct DashboardPanel: View {
                             .monospacedDigit()
                             .foregroundStyle(Color.dsText3)
                         IconButton(symbol: "doc.on.doc") {
-                            copyToClipboard(row.text)
+                            copyToClipboard(row.displayText)
                         }
                     }
                     .padding(.horizontal, 16)

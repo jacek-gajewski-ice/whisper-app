@@ -78,7 +78,7 @@ final class HistoryStore: ObservableObject {
     func filtered(query: String, chip: String, now: Date = Date(), calendar: Calendar = .current) -> [HistoryRecord] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return records.filter { r in
-            if !q.isEmpty, !r.text.lowercased().contains(q) { return false }
+            if !q.isEmpty, !r.displayText.lowercased().contains(q) { return false }
             switch chip {
             case "Today":
                 return calendar.isDateInToday(r.timestamp)

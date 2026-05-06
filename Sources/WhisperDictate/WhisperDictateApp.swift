@@ -58,6 +58,13 @@ struct WhisperDictateApp: App {
         MenuBarExtra {
             MenuBarView(controller: controller)
                 .environmentObject(shortcutBindings)
+                .onAppear {
+                    if !enhancementWired {
+                        controller.enhancementService = enhancementService
+                        controller.promptStore = promptStore
+                        enhancementWired = true
+                    }
+                }
         } label: {
             Image(systemName: controller.state.menuBarSymbol)
         }
