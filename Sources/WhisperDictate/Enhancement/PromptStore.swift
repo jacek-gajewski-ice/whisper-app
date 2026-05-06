@@ -34,7 +34,8 @@ final class PromptStore: ObservableObject {
     }
 
     func delete(id: UUID) {
-        prompts.removeAll { $0.id == id && !$0.isPredefined }
+        guard let prompt = prompts.first(where: { $0.id == id }), !prompt.isPredefined else { return }
+        prompts.removeAll { $0.id == id }
         if selectedPromptId == id { setActive(id: PredefinedPromptIds.default) }
         save()
     }
@@ -53,8 +54,12 @@ final class PromptStore: ObservableObject {
             selectedPromptId = PredefinedPromptIds.default
         }
         if let active = selectedPromptId {
+            // Production write: callers read selectedPromptId via
+            // `Defaults.enhancementSelectedPromptId` without holding a store
+            // reference (e.g. `DictationController.makeProvider`).
             Defaults.setEnhancementSelectedPromptId(active)
-            // Mirror to the injected defaults instance for tests.
+            // Mirror to the injected defaults instance so tests using a
+            // non-standard UserDefaults suite see the same value.
             defaults.set(active.uuidString, forKey: Defaults.enhancementSelectedPromptIdKey)
         }
     }

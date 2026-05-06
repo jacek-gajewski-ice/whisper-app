@@ -97,4 +97,14 @@ import Foundation
         store.setActive(id: UUID())
         #expect(store.selectedPromptId == PredefinedPromptIds.default)
     }
+
+    @Test func delete_is_noop_for_predefined_seed() {
+        let store = PromptStore(defaults: defaults)
+        let originalCount = store.prompts.count
+        store.setActive(id: PredefinedPromptIds.slack)
+        store.delete(id: PredefinedPromptIds.slack)
+        #expect(store.prompts.count == originalCount)
+        #expect(store.prompts.contains { $0.id == PredefinedPromptIds.slack })
+        #expect(store.selectedPromptId == PredefinedPromptIds.slack)
+    }
 }
