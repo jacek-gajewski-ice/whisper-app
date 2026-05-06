@@ -17,6 +17,7 @@ CLT_FRAMEWORKS="/Library/Developer/CommandLineTools/Library/Developer/Frameworks
 CLT_INTEROP="/Library/Developer/CommandLineTools/Library/Developer/usr/lib"
 
 exec swift test \
+  --no-parallel \
   -Xswiftc -F -Xswiftc "$CLT_FRAMEWORKS" \
   -Xlinker -F -Xlinker "$CLT_FRAMEWORKS" \
   -Xlinker -rpath -Xlinker "$CLT_FRAMEWORKS" \
