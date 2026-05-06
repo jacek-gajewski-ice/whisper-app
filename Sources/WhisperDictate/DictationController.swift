@@ -234,7 +234,7 @@ final class DictationController: ObservableObject {
     ) {
         self.lastTranscript = result.enhancedText
         self.state = .idle
-        let words = result.enhancedText.split(whereSeparator: { $0.isWhitespace }).count
+        let words = raw.split(whereSeparator: { $0.isWhitespace }).count
         let duration = start.map { stop.timeIntervalSince($0) } ?? 0
         let modelName = URL(fileURLWithPath: Defaults.modelPath).lastPathComponent
         let record = HistoryRecord(
@@ -281,6 +281,12 @@ final class DictationController: ObservableObject {
         }
         let model = Defaults.enhancementModel(for: kind)
         let raw = lastRawTranscript
+
+        // If a previous enhancement is still running, cancel it first.
+        // The orchestrator maps cancellation to .cancelled, the in-flight
+        // task's catch arm pastes the raw transcript and exits cleanly.
+        enhancementTask?.cancel()
+
         state = .transcribing
         enhancementTask = Task { [weak self] in
             guard let self else { return }
@@ -298,7 +304,7 @@ final class DictationController: ObservableObject {
                 )
                 self.lastTranscript = result.enhancedText
                 self.state = .idle
-                if let last = self.history.records.first {
+                if let last = self.history.records.first, last.text == raw {
                     var updated = last
                     updated.enhancedText = result.enhancedText
                     updated.promptName = result.promptName
@@ -306,6 +312,26 @@ final class DictationController: ObservableObject {
                     updated.enhancementModel = result.modelName
                     updated.enhancementDurationSec = result.durationSec
                     self.history.replaceLast(updated)
+                } else {
+                    // History was cleared or the top row is unrelated to
+                    // the cached raw transcript; append a new row rather
+                    // than corrupt an existing one.
+                    let words = raw.split(whereSeparator: { $0.isWhitespace }).count
+                    let modelName = URL(fileURLWithPath: Defaults.modelPath).lastPathComponent
+                    let record = HistoryRecord(
+                        timestamp: Date(),
+                        text: raw,
+                        words: words,
+                        durationSec: 0,
+                        modelName: modelName,
+                        language: Defaults.language,
+                        enhancedText: result.enhancedText,
+                        promptName: result.promptName,
+                        provider: result.provider.displayName,
+                        enhancementModel: result.modelName,
+                        enhancementDurationSec: result.durationSec
+                    )
+                    self.history.append(record)
                 }
                 self.handleResult(result.enhancedText)
             } catch {
