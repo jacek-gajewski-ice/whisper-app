@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct DashboardWindow: View {
-    @StateObject private var router = Router()
+    @EnvironmentObject var router: Router
     @EnvironmentObject var controller: DictationController
     @EnvironmentObject var history: HistoryStore
     @EnvironmentObject var deviceCatalog: AudioDeviceCatalog
@@ -26,7 +26,6 @@ struct DashboardWindow: View {
         }
         .background(Color.dsBg)
         .preferredColorScheme(.dark)
-        .environmentObject(router)
         .environmentObject(controller)
         .environmentObject(history)
         .environmentObject(deviceCatalog)
