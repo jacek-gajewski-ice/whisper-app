@@ -1,11 +1,11 @@
 # Engineering notes — WhisperDictate
 
-Companion to `PLAN.md` (design) and `README.md` (user docs). This file is the operational log: what got built differently than planned, what we hit along the way, and how to debug it next time.
+Companion to `README.md` (user docs). This file is the operational log: what got built differently than planned, what we hit along the way, and how to debug it next time. (The original design doc, `PLAN.md`, has been retired — see "What's been added since the original plan" below for a summary of what changed.)
 
 ## TL;DR architecture
 
-- **App type:** SwiftUI menu-bar agent (`MenuBarExtra` + `Settings` scenes), `LSUIElement=YES`.
-- **Trigger:** push-to-talk on **left Option (⌥)** via `NSEvent.addGlobalMonitorForEvents` for `.flagsChanged`. (Original plan was a `KeyboardShortcuts`-based toggle; see "Hotkey rework" below.)
+- **App type:** SwiftUI menu-bar agent (`MenuBarExtra` + `WindowGroup` dashboard + `Settings` scenes), `LSUIElement=YES`. The dashboard is auto-closed on launch via `AppDelegate` so the app stays a pure menu-bar agent until the user reopens it.
+- **Trigger:** configurable global hotkey (default: hold left ⌥) via `NSEvent.addGlobalMonitorForEvents`. Bindings persist to UserDefaults; bare-modifier and modifier+key combinations are both supported. (Original plan was a `KeyboardShortcuts`-based toggle; see "Hotkey rework" below.)
 - **Audio:** `AVAudioRecorder` writes 16 kHz mono Int16 WAV directly. (Originally `AVAudioEngine` + `AVAudioConverter`; see "AVAudioEngine 'stop'" below.)
 - **Transcription:** invokes `whisper-cli` as a subprocess (`Process`), reads `<prefix>.txt`, collapses whitespace. The whisper.cpp runtime (whisper-cli + libwhisper + libggml + libggml-base + ggml backend `.so` files) is bundled into `Contents/Resources/whisper/` so the recipient doesn't need `brew install whisper-cpp`.
 - **Paste:** `NSPasteboard` + synthetic ⌘V via `CGEvent`.
@@ -263,10 +263,20 @@ The dev machine has Homebrew, so this works there, but on a recipient's machine 
 
 - **Subprocess `whisper-cli` per transcription, not a long-lived `whisper-server`.** Keeps the architecture simple. ~2s model-load cost per dictation is acceptable. v2 candidate: link `libwhisper.dylib` directly or run `whisper-server` on localhost.
 
+## What's been added since the original plan
+
+The app outgrew the menu-bar-plus-Settings-window scope. Now ships with a full SwiftUI dashboard (sidebar + per-page panels) — `Sources/WhisperDictate/UI/{Sidebar,Topbar,DashboardWindow,Router}.swift` + `UI/Panels/*.swift`. Major capabilities wired through:
+
+- **Configurable shortcuts** (`Input/ShortcutBinding.swift`, `Input/ShortcutManager.swift`) — push-to-dictate, toggle-dictation, re-paste, cancel. Bindings persist to UserDefaults and are reloaded into the global event monitor on change. Replaces the original ⌥-hardcoded design.
+- **150 ms hold-debounce** on push-to-dictate (`PushToTalkMonitor.swift` — `holdThreshold`). Mitigates the ⌥-on-bare-modifier noise (⌥-e etc.).
+- **Transcription history** — persisted at `~/Library/Application Support/WhisperDictate/history.json` via `History/HistoryStore.swift`. `History/StatsService.swift` derives weekly/daily aggregates that the dashboard sparkline reads from.
+- **Custom dictionary** — `UI/Panels/DictionaryPanel.swift` + `Defaults.{load,save}DictionaryRules`. Rules applied in `Transcriber.swift` via `applyDictionaryRules()` before the result returns.
+- **Audio device picker** — `Audio/AudioDeviceCatalog.swift` enumerates inputs and listens for hotplug; `Audio/CoreAudioInputSwitcher.swift` temporarily swaps the system default input for the duration of a recording when the user has pinned a non-default device.
+- **Model browser & downloader** — `Models/ModelDownloader.swift` (URLSessionDownloadDelegate, atomic move into `~/.local/share/whisper/`) + `Models/ModelRegistry.swift` (scans the install dir). UI in `UI/Panels/ModelsPanel.swift`. Selection writes `Defaults.modelPathKey`; `Transcriber` re-reads it per run, so switching takes effect on the next dictation with no restart.
+- **Live permissions panel** — `UI/Panels/PermissionsPanel.swift` reflects real `Permissions.{micGranted,inputMonitoringGranted,accessibilityGranted}` and CTAs deep-link to the right System Settings pane.
+- **Launch at login** — `LaunchAtLogin` enum in `Helpers.swift` wraps `SMAppService.mainApp`; toggle in Settings → Behavior. The login-item registration is bound to the app's signing identity, so the stable cert from `setup-cert.sh` keeps it valid across rebuilds (same mechanism as TCC).
+
 ## What's still open
 
-- ⌥-only triggering fires on all option-modified key presses (e.g. ⌥-e). Add hold-debounce (>150 ms) if annoying.
-- No transcription history. Plan mentions it as deferred.
-- No floating waveform / audio-level indicator.
-- Custom dictionary / replacements (e.g. "claude code" → "Claude Code"). Easy post-processing in `Transcriber`.
-- Launch-at-login (one-line addition with `LaunchAtLogin` SPM package).
+- **Enhancement panel is UI-only.** `UI/Panels/EnhancementPanel.swift` shows hardcoded example outputs per style. The `enhanceTranscriptionKey` toggle in Settings is bound to defaults but `DictationController` never reads it — flipping it does nothing. Either wire a real backend (Anthropic/OpenAI/local) or hide the panel.
+- No live audio-level meter / floating waveform during recording. `AVAudioRecorder.isMeteringEnabled` + `averagePower(forChannel:)` is the cheap path; `TranscribePanel.swift` currently shows a placeholder `ProgressView`.

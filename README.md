@@ -38,36 +38,58 @@ The app appears in your menu bar (mic icon). No Dock icon, no main window — `L
 
 ## Usage
 
-- **Hold left ⌥** → recording starts (Tink sound).
-- **Release left ⌥** → recording stops, whisper.cpp transcribes (~1–2s for short utterances on M-series), text is pasted into the foreground app.
+- **Hold the push-to-dictate key** (default: left ⌥) → recording starts (Tink sound).
+- **Release** → recording stops, whisper.cpp transcribes (~1–2s for short utterances on M-series), text is pasted into the foreground app.
 - The transcript also goes to the clipboard, so if auto-paste is disabled or Accessibility is denied you can paste manually with ⌘V.
 
-The menu bar icon also offers a manual "Start / Stop Recording" item if you can't (or don't want to) use the hotkey.
+The menu bar dropdown shows the currently bound hotkey and exposes a manual "Start Recording" item, plus "Open WhisperDictate…" for the full dashboard window.
 
-⚠ **Caveat:** `⌥` alone is heavily used in macOS for special characters (⌥-e, ⌥-click, etc.). Each press will briefly start/stop recording. If that becomes annoying we can add a 150 ms hold-debounce.
+A 150 ms hold-debounce filters out incidental modifier taps (e.g. ⌥-e for special characters), so brief presses don't trigger a recording.
+
+## The dashboard window
+
+Open via the menu-bar dropdown ("Open WhisperDictate…"). The dashboard is the canonical surface for everything beyond the hotkey loop:
+
+| Tab          | What's there                                                                                       |
+|--------------|----------------------------------------------------------------------------------------------------|
+| Dashboard    | At-a-glance stats (today/this week), system status, sparkline of recent activity.                  |
+| Transcribe   | Live state during recording; quick re-paste of the last transcript.                                |
+| History      | Search/filter past transcriptions (persisted to `~/Library/Application Support/WhisperDictate/`).  |
+| AI Models    | Browse, download, and switch between Whisper models. Selection takes effect on the next dictation. |
+| Audio Input  | Pick a specific input device (e.g. headset mic) instead of the system default.                     |
+| Dictionary   | Per-replacement rules applied post-transcription (e.g. `claude code` → `Claude Code`).             |
+| Enhancement  | Style picker UI — currently disconnected from the pipeline (see CLAUDE.md "What's still open").    |
+| Permissions  | Live status for Microphone / Input Monitoring / Accessibility, with deep links to System Settings. |
+| Settings     | Shortcuts, recording feedback, and behavior toggles (table below).                                 |
 
 ## Settings
 
-Open with **⌘,** from the menu bar dropdown.
+The dashboard's Settings tab is the canonical surface. **⌘,** from the menu bar still opens the legacy Settings scene with the same controls.
 
-| Setting              | Default                                                          |
-|----------------------|------------------------------------------------------------------|
-| Model path           | `~/.local/share/whisper/ggml-large-v3-turbo.bin`                 |
-| `whisper-cli` path   | bundled inside `.app`, falls back to `/opt/homebrew/bin/whisper-cli` |
-| Language             | `pl` (Polish). Choices: `pl` / `en` / `auto`                     |
-| Auto-paste           | on                                                               |
-| Play sounds          | on                                                               |
-
-The Settings panel also shows live status for the three required permissions.
+| Setting                          | Default                                                          |
+|----------------------------------|------------------------------------------------------------------|
+| Push-to-dictate shortcut         | hold left ⌥ (configurable, supports bare modifiers and combos)   |
+| Toggle dictation shortcut        | unset                                                            |
+| Re-paste last transcription      | unset                                                            |
+| Cancel current recording         | unset                                                            |
+| Sound cue on start & stop        | on                                                               |
+| Haptic tap on Magic Trackpad     | off                                                              |
+| Auto-enhance every transcription | off (toggle present; backend not wired — see CLAUDE.md)          |
+| Auto-paste after dictation       | on                                                               |
+| Launch at login                  | off                                                              |
+| Model path                       | `~/.local/share/whisper/ggml-large-v3-turbo.bin`                 |
+| `whisper-cli` path               | bundled inside `.app`, falls back to `/opt/homebrew/bin/whisper-cli` |
+| Language                         | `pl` (Polish). Choices: `pl` / `en` / `auto`                     |
+| Audio input device               | System default                                                   |
 
 ## Permissions
 
-You'll be prompted for three TCC permissions on first use. Grant each once; they persist across rebuilds thanks to the stable signing identity from `setup-cert.sh`.
+You'll be prompted for three TCC permissions on first use. Grant each once; they persist across rebuilds thanks to the stable signing identity from `setup-cert.sh`. Live status is visible in the Permissions tab.
 
 | Permission        | Why                                                            | Restart needed after grant |
 |-------------------|----------------------------------------------------------------|----------------------------|
 | Microphone        | Recording audio (`AVAudioRecorder`)                            | No                         |
-| Input Monitoring  | Detecting left-⌥ press/release globally (`NSEvent`)            | Yes                        |
+| Input Monitoring  | Detecting the configured hotkey globally (`NSEvent`)           | Yes                        |
 | Accessibility     | Synthesizing ⌘V to paste into other apps (`CGEvent`)           | Yes                        |
 
 ## Rebuilding after code changes
@@ -172,18 +194,25 @@ tccutil reset ListenEvent    com.gajewskij.WhisperDictate
 ├── Package.swift                       # SPM manifest, no external deps
 ├── Info.plist                          # bundle metadata, NSMicrophoneUsageDescription
 ├── setup-cert.sh                       # one-time: self-signed code-signing cert
-├── build.sh                            # swift build → .app → codesign
+├── build.sh                            # swift build → .app → codesign (incl. bundled whisper-cli + dylibs + ggml backends)
 ├── Sources/WhisperDictate/
-│   ├── WhisperDictateApp.swift         # @main, MenuBarExtra + Settings scenes
-│   ├── DictationController.swift       # state machine (idle/recording/transcribing)
-│   ├── Audio/AudioRecorder.swift       # AVAudioRecorder → 16 kHz mono Int16 WAV
-│   ├── Transcription/Transcriber.swift # async wrapper around whisper-cli Process
-│   ├── Input/PushToTalkMonitor.swift   # global NSEvent monitor for left ⌥
-│   ├── Input/Paster.swift              # NSPasteboard + synthetic ⌘V via CGEvent
-│   └── UI/{MenuBarView,SettingsView}.swift
-├── PLAN.md                             # original design doc
-├── CLAUDE.md                           # engineering notes & troubleshooting
+│   ├── WhisperDictateApp.swift         # @main, MenuBarExtra + WindowGroup (dashboard) + Settings scenes
+│   ├── DictationController.swift       # state machine (idle/recording/transcribing/error)
+│   ├── Helpers.swift                   # Defaults, Permissions, SystemSettings, LaunchAtLogin
+│   ├── Audio/                          # AVAudioRecorder, Core Audio device catalog + input switcher
+│   ├── Transcription/Transcriber.swift # async wrapper around whisper-cli Process; applies dictionary rules
+│   ├── Input/                          # ShortcutBinding/Manager (configurable hotkeys), PushToTalkMonitor, Paster
+│   ├── Models/                         # ModelDownloader (URLSession) + ModelRegistry (~/.local/share/whisper)
+│   ├── History/                        # HistoryStore (~/Library/Application Support/WhisperDictate/history.json), StatsService
+│   ├── DesignSystem/                   # tokens, typography, gradients, panel/button styles
+│   └── UI/
+│       ├── DashboardWindow.swift       # main window: sidebar + routed detail panels
+│       ├── Sidebar.swift, Topbar.swift, Router.swift, SystemStatus.swift, SidebarRecordingHUD.swift
+│       ├── MenuBarView.swift, SettingsView.swift, AboutView.swift, SetupGuideView.swift
+│       └── Panels/                     # Dashboard, Transcribe, History, Models, Dictionary,
+│                                       #   Enhancement, AudioInput, Permissions, Settings
+├── CLAUDE.md                           # engineering notes & troubleshooting log
 └── README.md                           # this file
 ```
 
-See `CLAUDE.md` for the troubleshooting log and the rationale behind specific design choices.
+See `CLAUDE.md` for the troubleshooting log, the rationale behind specific design choices, and the list of post-plan additions / remaining gaps.

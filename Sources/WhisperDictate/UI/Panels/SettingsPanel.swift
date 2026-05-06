@@ -7,7 +7,19 @@ struct SettingsPanel: View {
     @AppStorage(Defaults.enhanceTranscriptionKey)   private var enhance: Bool = false
     @AppStorage(Defaults.hapticFeedbackKey)         private var haptic: Bool = false
 
+    @State private var launchAtLogin: Bool = LaunchAtLogin.isEnabled
+
     @EnvironmentObject private var shortcuts: ShortcutBindings
+
+    private var launchAtLoginBinding: Binding<Bool> {
+        Binding(
+            get: { launchAtLogin },
+            set: { newValue in
+                LaunchAtLogin.set(newValue)
+                launchAtLogin = LaunchAtLogin.isEnabled
+            }
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -58,8 +70,11 @@ struct SettingsPanel: View {
 
             section("Behavior") {
                 toggleRow(title: "Auto-paste after dictation", sub: "Synthesize ⌘V into the foreground app.", isOn: $autoPaste)
+                DSHairline()
+                toggleRow(title: "Launch at login", sub: "Start WhisperDictate automatically when you log in.", isOn: launchAtLoginBinding)
             }
         }
+        .onAppear { launchAtLogin = LaunchAtLogin.isEnabled }
         .onDisappear { shortcuts.endRecording() }
     }
 

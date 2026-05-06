@@ -4,6 +4,7 @@ import AVFoundation
 import ApplicationServices
 import IOKit.hid
 import OSLog
+import ServiceManagement
 
 enum Log {
     static let subsystem = "com.gajewskij.WhisperDictate"
@@ -139,6 +140,30 @@ enum SystemSettings {
     static func openPrivacyPane(_ pane: PrivacyPane) {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane.rawValue)") else { return }
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// Login-item registration via `SMAppService.mainApp`. The OS associates the
+/// registration with this app's signing identity, so the self-signed cert from
+/// `setup-cert.sh` keeps the entry valid across rebuilds (same as TCC).
+enum LaunchAtLogin {
+    private static let log = Log.category("LaunchAtLogin")
+
+    static var isEnabled: Bool {
+        SMAppService.mainApp.status == .enabled
+    }
+
+    static func set(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if enabled {
+                if service.status != .enabled { try service.register() }
+            } else {
+                if service.status == .enabled { try service.unregister() }
+            }
+        } catch {
+            log.error("Failed to \(enabled ? "register" : "unregister", privacy: .public) login item: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }
 
