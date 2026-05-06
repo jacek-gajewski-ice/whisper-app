@@ -32,6 +32,7 @@ final class DictationController: ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published private(set) var lastTranscript: String = ""
+    @Published private(set) var lastRawTranscript: String = ""
 
     private let recorder = AudioRecorder()
     private let transcriber = Transcriber()
@@ -41,6 +42,14 @@ final class DictationController: ObservableObject {
     private let log = Log.category("Controller")
     let history = HistoryStore()
     private var recordingStart: Date?
+
+    /// Owned externally and injected by `WhisperDictateApp`. Optional so
+    /// existing call sites that construct a controller without enhancement
+    /// keep compiling.
+    var enhancementService: EnhancementService?
+    var promptStore: PromptStore?
+
+    private var enhancementTask: Task<Void, Never>?
 
     private var recordingURL: URL {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -144,15 +153,11 @@ final class DictationController: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let text = try await self.transcriber.transcribe(wav: url, settings: .fromDefaults())
+                let raw = try await self.transcriber.transcribe(wav: url, settings: .fromDefaults())
                 await MainActor.run {
-                    self.lastTranscript = text
-                    self.state = .idle
-                    self.log.info("transcribed (\(text.count) chars)")
-                    if !text.isEmpty {
-                        self.recordHistory(text: text, start: started, stop: stopped)
-                    }
-                    self.handleResult(text)
+                    self.lastRawTranscript = raw
+                    self.log.info("transcribed (\(raw.count) chars)")
+                    self.runEnhancementOrPaste(raw: raw, start: started, stop: stopped)
                 }
             } catch {
                 await MainActor.run {
@@ -164,16 +169,191 @@ final class DictationController: ObservableObject {
         }
     }
 
+    /// Decides whether to run enhancement before paste, then either way
+    /// writes a history row and pastes the final text.
+    private func runEnhancementOrPaste(raw: String, start: Date?, stop: Date) {
+        guard !raw.isEmpty else {
+            self.lastTranscript = ""
+            self.state = .idle
+            self.handleResult("")
+            return
+        }
+        guard
+            UserDefaults.standard.bool(forKey: Defaults.enhanceTranscriptionKey),
+            let service = enhancementService,
+            let prompt = promptStore?.activePrompt
+        else {
+            finishWithRaw(raw: raw, start: start, stop: stop)
+            return
+        }
+
+        let kind = Defaults.enhancementProvider
+        guard let provider = makeProvider(for: kind) else {
+            self.notify(title: "Enhancement skipped",
+                        body: "\(kind.displayName) is not configured. Pasting raw transcript.")
+            finishWithRaw(raw: raw, start: start, stop: stop)
+            return
+        }
+
+        let model = Defaults.enhancementModel(for: kind)
+        let useClipboard = Defaults.enhancementUseClipboardContext
+        let useSelected  = Defaults.enhancementUseSelectedTextContext
+        let clipboard = useClipboard ? NSPasteboard.general.string(forType: .string) : nil
+        let selected  = useSelected ? SelectedTextService.currentSelectedText() : nil
+        let rules = Defaults.loadDictionaryRules() ?? []
+
+        enhancementTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await service.enhance(
+                    rawText: raw,
+                    prompt: prompt,
+                    provider: provider,
+                    kind: kind,
+                    model: model,
+                    selectedText: selected,
+                    clipboardText: clipboard,
+                    dictionaryRules: rules,
+                    retryOnTimeout: Defaults.enhancementRetryOnTimeout
+                )
+                self.finishWithEnhanced(raw: raw, result: result, start: start, stop: stop)
+            } catch let err as EnhancementError where err == .cancelled {
+                self.log.info("enhancement cancelled — pasting raw")
+                self.finishWithRaw(raw: raw, start: start, stop: stop)
+            } catch {
+                self.log.error("enhancement failed: \(error.localizedDescription, privacy: .public)")
+                self.notify(title: "Enhancement failed", body: error.localizedDescription)
+                self.finishWithRaw(raw: raw, start: start, stop: stop)
+            }
+            self.enhancementTask = nil
+        }
+    }
+
+    private func finishWithEnhanced(
+        raw: String, result: EnhancementResult, start: Date?, stop: Date
+    ) {
+        self.lastTranscript = result.enhancedText
+        self.state = .idle
+        let words = result.enhancedText.split(whereSeparator: { $0.isWhitespace }).count
+        let duration = start.map { stop.timeIntervalSince($0) } ?? 0
+        let modelName = URL(fileURLWithPath: Defaults.modelPath).lastPathComponent
+        let record = HistoryRecord(
+            timestamp: start ?? stop,
+            text: raw,
+            words: words,
+            durationSec: max(0, duration),
+            modelName: modelName,
+            language: Defaults.language,
+            enhancedText: result.enhancedText,
+            promptName: result.promptName,
+            provider: result.provider.displayName,
+            enhancementModel: result.modelName,
+            enhancementDurationSec: result.durationSec
+        )
+        history.append(record)
+        handleResult(result.enhancedText)
+    }
+
+    private func finishWithRaw(raw: String, start: Date?, stop: Date) {
+        self.lastTranscript = raw
+        self.state = .idle
+        recordHistory(text: raw, start: start, stop: stop)
+        handleResult(raw)
+    }
+
+    /// Re-runs enhancement on `lastRawTranscript` using the currently active
+    /// prompt — not the prompt that was active during the original
+    /// transcription. Updates the most recent history row in place.
+    func reEnhanceLast() {
+        guard !lastRawTranscript.isEmpty else {
+            log.info("re-enhance: nothing to re-enhance")
+            return
+        }
+        guard let service = enhancementService, let prompt = promptStore?.activePrompt else {
+            log.info("re-enhance: no service/prompt configured")
+            return
+        }
+        let kind = Defaults.enhancementProvider
+        guard let provider = makeProvider(for: kind) else {
+            notify(title: "Enhancement skipped",
+                   body: "\(kind.displayName) is not configured.")
+            return
+        }
+        let model = Defaults.enhancementModel(for: kind)
+        let raw = lastRawTranscript
+        state = .transcribing
+        enhancementTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await service.enhance(
+                    rawText: raw,
+                    prompt: prompt,
+                    provider: provider,
+                    kind: kind,
+                    model: model,
+                    selectedText: nil,
+                    clipboardText: nil,
+                    dictionaryRules: Defaults.loadDictionaryRules() ?? [],
+                    retryOnTimeout: Defaults.enhancementRetryOnTimeout
+                )
+                self.lastTranscript = result.enhancedText
+                self.state = .idle
+                if let last = self.history.records.first {
+                    var updated = last
+                    updated.enhancedText = result.enhancedText
+                    updated.promptName = result.promptName
+                    updated.provider = result.provider.displayName
+                    updated.enhancementModel = result.modelName
+                    updated.enhancementDurationSec = result.durationSec
+                    self.history.replaceLast(updated)
+                }
+                self.handleResult(result.enhancedText)
+            } catch {
+                self.state = .idle
+                self.log.error("re-enhance failed: \(error.localizedDescription, privacy: .public)")
+                self.notify(title: "Re-enhance failed", body: error.localizedDescription)
+            }
+            self.enhancementTask = nil
+        }
+    }
+
+    private func makeProvider(for kind: EnhancementProviderKind) -> EnhancementProvider? {
+        let timeout = Defaults.enhancementTimeout(for: kind)
+        switch kind {
+        case .anthropic:
+            guard let key = KeychainStore.loadAPIKey(for: .anthropic), !key.isEmpty else { return nil }
+            return AnthropicClient(apiKey: key, timeoutSeconds: timeout)
+        case .openAI:
+            guard let key = KeychainStore.loadAPIKey(for: .openAI), !key.isEmpty else { return nil }
+            return OpenAIChatClient.openAI(apiKey: key, timeoutSeconds: timeout)
+        case .openRouter:
+            guard let key = KeychainStore.loadAPIKey(for: .openRouter), !key.isEmpty else { return nil }
+            return OpenAIChatClient.openRouter(apiKey: key, timeoutSeconds: timeout)
+        case .ollama:
+            guard let url = URL(string: Defaults.enhancementOllamaBaseURL) else { return nil }
+            return OllamaClient(baseURL: url, timeoutSeconds: timeout)
+        case .claudeCodeCLI:
+            return ClaudeCodeCLIClient(args: Defaults.enhancementClaudeCodeCLIArgs, timeoutSeconds: timeout)
+        }
+    }
+
     /// Hard-cancel an in-flight recording without producing a transcript or history row.
     /// Bound to Esc by `ShortcutManager`.
     func cancel() {
-        guard case .recording = state else { return }
-        recorder.stop()
-        try? FileManager.default.removeItem(at: recordingURL)
-        recordingStart = nil
-        state = .idle
-        log.info("recording cancelled")
-        playSound(named: "Funk")
+        if case .recording = state {
+            recorder.stop()
+            try? FileManager.default.removeItem(at: recordingURL)
+            recordingStart = nil
+            state = .idle
+            log.info("recording cancelled")
+            playSound(named: "Funk")
+            return
+        }
+        if case .transcribing = state, let task = enhancementTask {
+            task.cancel()
+            log.info("enhancement cancellation requested")
+            return
+        }
     }
 
     /// Re-paste the last successful transcript. Routes through the same paster

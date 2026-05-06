@@ -49,8 +49,7 @@ final class ShortcutManager {
         } else if matches(.cancel, keyCode: kc, eventFlags: raw) {
             DispatchQueue.main.async { [weak self] in self?.controller?.cancel() }
         } else if matches(.reEnhance, keyCode: kc, eventFlags: raw) {
-            // TODO Task 18: wire reEnhanceLast() — controller method doesn't exist yet.
-            DispatchQueue.main.async { _ = self }
+            DispatchQueue.main.async { [weak self] in self?.controller?.reEnhanceLast() }
         }
     }
 
