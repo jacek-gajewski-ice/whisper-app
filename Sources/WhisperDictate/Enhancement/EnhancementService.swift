@@ -8,19 +8,31 @@ import AppKit
 @MainActor
 final class EnhancementService: ObservableObject {
 
-    // Dispatch state added in Task 14.
     private var lastRequestAt: Date?
     private let log = Log.category("Enhancement")
+    private let maxAttempts: Int
+    private let retryInitialDelay: TimeInterval
+    private let rateLimitInterval: TimeInterval
 
-    /// Last system+user pair sent, exposed for the Enhancement panel's
-    /// "debug" disclosure (see §11.1).
     @Published private(set) var lastSystemMessageSent: String = ""
     @Published private(set) var lastUserMessageSent: String = ""
 
+    init(
+        maxAttempts: Int = 3,
+        retryInitialDelay: TimeInterval = 1.0,
+        rateLimitInterval: TimeInterval = 1.0
+    ) {
+        self.maxAttempts = maxAttempts
+        self.retryInitialDelay = retryInitialDelay
+        self.rateLimitInterval = rateLimitInterval
+    }
+
+    /// Build the user message — VoiceInk-style `<TRANSCRIPT>` wrapping.
     nonisolated static func buildUserMessage(rawText: String) -> String {
         "\n<TRANSCRIPT>\n\(rawText)\n</TRANSCRIPT>"
     }
 
+    /// Concatenate the prompt's system text with optional context blocks.
     nonisolated static func buildSystemMessage(
         prompt: CustomPrompt,
         selectedText: String?,
@@ -52,5 +64,89 @@ final class EnhancementService: ObservableObject {
         if truncated { lines.append("... (truncated)") }
         lines.append("</CUSTOM_VOCABULARY>")
         return lines.joined(separator: "\n")
+    }
+
+    /// Enhance `rawText` using the given prompt + provider. Retries on
+    /// transient failures; runs `OutputFilter` on the result.
+    /// Honors `Task.isCancelled` between attempts.
+    func enhance(
+        rawText: String,
+        prompt: CustomPrompt,
+        provider: EnhancementProvider,
+        kind: EnhancementProviderKind,
+        model: String,
+        selectedText: String?,
+        clipboardText: String?,
+        dictionaryRules: [MockDictRule],
+        retryOnTimeout: Bool = false
+    ) async throws -> EnhancementResult {
+        try await rateLimit()
+        try Task.checkCancellation()
+
+        let system = Self.buildSystemMessage(
+            prompt: prompt,
+            selectedText: selectedText,
+            clipboardText: clipboardText,
+            dictionaryRules: dictionaryRules
+        )
+        let user = Self.buildUserMessage(rawText: rawText)
+        lastSystemMessageSent = system
+        lastUserMessageSent = user
+
+        let started = Date()
+        var attempt = 0
+        var delay = retryInitialDelay
+        var lastError: Error = EnhancementError.providerError("no attempts ran")
+
+        while attempt < maxAttempts {
+            attempt += 1
+            do {
+                try Task.checkCancellation()
+                let raw = try await provider.enhance(
+                    systemMessage: system, userMessage: user, model: model)
+                let filtered = OutputFilter.filter(raw)
+                let elapsed = Date().timeIntervalSince(started)
+                return EnhancementResult(
+                    enhancedText: filtered,
+                    provider: kind,
+                    modelName: model,
+                    promptName: prompt.title,
+                    durationSec: elapsed
+                )
+            } catch let err as EnhancementError {
+                lastError = err
+                if !shouldRetry(err, retryOnTimeout: retryOnTimeout) || attempt >= maxAttempts {
+                    throw err
+                }
+                log.info("enhancement attempt \(attempt) failed (\(err.localizedDescription, privacy: .public)); retrying in \(delay)s")
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                delay *= 2
+            } catch is CancellationError {
+                throw EnhancementError.cancelled
+            } catch {
+                throw EnhancementError.providerError(error.localizedDescription)
+            }
+        }
+        throw lastError
+    }
+
+    private func shouldRetry(_ err: EnhancementError, retryOnTimeout: Bool) -> Bool {
+        switch err {
+        case .serverError, .rateLimitExceeded, .networkError: return true
+        case .timeout: return retryOnTimeout
+        default: return false
+        }
+    }
+
+    /// Single shared 1-req/sec throttle across all providers and shortcuts.
+    private func rateLimit() async throws {
+        if let last = lastRequestAt {
+            let waited = Date().timeIntervalSince(last)
+            if waited < rateLimitInterval {
+                let remaining = rateLimitInterval - waited
+                try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+            }
+        }
+        lastRequestAt = Date()
     }
 }
