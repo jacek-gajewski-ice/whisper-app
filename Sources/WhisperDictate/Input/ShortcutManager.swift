@@ -48,12 +48,16 @@ final class ShortcutManager {
             DispatchQueue.main.async { [weak self] in self?.controller?.repasteLast() }
         } else if matches(.cancel, keyCode: kc, eventFlags: raw) {
             DispatchQueue.main.async { [weak self] in self?.controller?.cancel() }
+        } else if matches(.reEnhance, keyCode: kc, eventFlags: raw) {
+            // TODO Task 18: wire reEnhanceLast() — controller method doesn't exist yet.
+            DispatchQueue.main.async { _ = self }
         }
     }
 
     private func matches(_ kind: ShortcutKind, keyCode: UInt16, eventFlags: UInt) -> Bool {
         let b = Defaults.binding(for: kind)
         guard !b.isBareModifier else { return false }
+        guard b.keyCode != 0 else { return false }   // unbound
         return keyCode == b.keyCode && b.matches(eventFlags: eventFlags)
     }
 }
