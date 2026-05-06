@@ -77,6 +77,7 @@ import Testing
             selectedText: nil, clipboardText: nil, dictionaryRules: []
         )
         #expect(result.enhancedText == "Hi.")
+        #expect(mock.calls.count == 2)
     }
 
     @Test func does_not_retry_clientError_4xx() async {
@@ -131,6 +132,34 @@ import Testing
         } catch let err as EnhancementError {
             if case .serverError = err {} else { Issue.record("unexpected: \(err)") }
             #expect(mock.calls.count == 3)
+        } catch { Issue.record("unexpected: \(error)") }
+    }
+
+    @Test func cancellation_during_retry_sleep_maps_to_cancelled() async {
+        let mock = MockProvider()
+        // Trigger one retry, then cancel mid-sleep.
+        mock.outcomes = [.failure(.serverError(503, "")), .success("Hi.")]
+        // Use a long enough retry delay that we can cancel during the sleep.
+        let service = EnhancementService(retryInitialDelay: 0.5)
+
+        let task = Task {
+            try await service.enhance(
+                rawText: "raw", prompt: CustomPrompt(title: "t", systemText: "s", icon: "x"),
+                provider: mock, kind: .anthropic, model: "m",
+                selectedText: nil, clipboardText: nil, dictionaryRules: []
+            )
+        }
+
+        // Give the first provider call time to fail and start the retry sleep,
+        // then cancel.
+        try? await Task.sleep(nanoseconds: 50_000_000) // 50ms
+        task.cancel()
+
+        do {
+            _ = try await task.value
+            Issue.record("expected throw")
+        } catch let err as EnhancementError {
+            #expect(err == .cancelled)
         } catch { Issue.record("unexpected: \(error)") }
     }
 }

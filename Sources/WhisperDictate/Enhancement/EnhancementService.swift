@@ -80,8 +80,12 @@ final class EnhancementService: ObservableObject {
         dictionaryRules: [MockDictRule],
         retryOnTimeout: Bool = false
     ) async throws -> EnhancementResult {
-        try await rateLimit()
-        try Task.checkCancellation()
+        do {
+            try await rateLimit()
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            throw EnhancementError.cancelled
+        }
 
         let system = Self.buildSystemMessage(
             prompt: prompt,
@@ -119,7 +123,11 @@ final class EnhancementService: ObservableObject {
                     throw err
                 }
                 log.info("enhancement attempt \(attempt) failed (\(err.localizedDescription, privacy: .public)); retrying in \(delay)s")
-                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                } catch is CancellationError {
+                    throw EnhancementError.cancelled
+                }
                 delay *= 2
             } catch is CancellationError {
                 throw EnhancementError.cancelled
@@ -127,6 +135,8 @@ final class EnhancementService: ObservableObject {
                 throw EnhancementError.providerError(error.localizedDescription)
             }
         }
+        // Unreachable in practice (the loop always exits via return/throw),
+        // but the compiler can't prove it.
         throw lastError
     }
 
