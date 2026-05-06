@@ -1,0 +1,99 @@
+import Foundation
+
+/// Subprocess-based provider. Args template is `[String]` with `{{user}}` /
+/// `{{system}}` placeholders that get substituted into argv slots **without**
+/// shell parsing — `Process` dispatches argv directly so we sidestep all
+/// quoting/injection concerns.
+struct ClaudeCodeCLIClient: EnhancementProvider {
+    let args: [String]
+    let timeoutSeconds: Int
+
+    init(args: [String], timeoutSeconds: Int = 60) {
+        self.args = args
+        self.timeoutSeconds = timeoutSeconds
+    }
+
+    func enhance(systemMessage: String, userMessage: String, model: String) async throws -> String {
+        guard let first = args.first, !first.isEmpty else {
+            throw EnhancementError.notConfigured("CLI command not configured")
+        }
+        let resolved = try resolveBinary(first)
+        let substituted = args.dropFirst().map { arg -> String in
+            arg.replacingOccurrences(of: "{{user}}", with: userMessage)
+               .replacingOccurrences(of: "{{system}}", with: systemMessage)
+        }
+
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: resolved)
+            proc.arguments = Array(substituted)
+
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = errPipe
+
+            proc.terminationHandler = { p in
+                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                let stdout = String(data: outData, encoding: .utf8) ?? ""
+                let stderr = String(data: errData, encoding: .utf8) ?? ""
+                if p.terminationStatus == 0 {
+                    cont.resume(returning: stdout.trimmingCharacters(in: .newlines))
+                } else {
+                    let msg = stderr.isEmpty ? "exit code \(p.terminationStatus)" : stderr
+                    cont.resume(throwing: EnhancementError.providerError(msg))
+                }
+            }
+
+            do {
+                try proc.run()
+            } catch {
+                cont.resume(throwing: EnhancementError.notConfigured(
+                    "Failed to spawn \(resolved): \(error.localizedDescription)"))
+            }
+        }
+    }
+
+    func verify() async -> (isValid: Bool, message: String?) {
+        guard let first = args.first, !first.isEmpty else { return (false, "Command not configured") }
+        do {
+            let resolved = try resolveBinary(first)
+            return (true, "Found at \(resolved)")
+        } catch {
+            return (false, (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
+    /// Absolute paths are used directly. Bare names go through PATH lookup
+    /// using `/usr/bin/which`. Tilde expansion is applied first.
+    private func resolveBinary(_ name: String) throws -> String {
+        let expanded = (name as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") {
+            guard FileManager.default.isExecutableFile(atPath: expanded) else {
+                throw EnhancementError.notConfigured("Binary not found at \(expanded)")
+            }
+            return expanded
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/which")
+        proc.arguments = [expanded]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        do { try proc.run() } catch {
+            throw EnhancementError.notConfigured("Could not run /usr/bin/which: \(error.localizedDescription)")
+        }
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else {
+            throw EnhancementError.notConfigured("\(expanded) not found in PATH")
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let path = (String(data: data, encoding: .utf8) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty, FileManager.default.isExecutableFile(atPath: path) else {
+            throw EnhancementError.notConfigured("\(expanded) resolved to empty path")
+        }
+        return path
+    }
+}
