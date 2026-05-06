@@ -35,6 +35,15 @@ final class HistoryStore: ObservableObject {
         save()
     }
 
+    /// Replaces the most recent record (records are stored newest-first).
+    /// Used by `DictationController.reEnhanceLast` so re-running enhancement
+    /// on the same transcript doesn't add a duplicate row.
+    func replaceLast(_ record: HistoryRecord) {
+        guard !records.isEmpty else { return }
+        records[0] = record
+        save()
+    }
+
     func deleteAll() {
         records.removeAll()
         save()
