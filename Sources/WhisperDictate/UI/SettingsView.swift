@@ -9,6 +9,8 @@ struct SettingsView: View {
     @AppStorage(Defaults.autoPasteKey) private var autoPaste: Bool = true
     @AppStorage(Defaults.playSoundsKey) private var playSounds: Bool = true
 
+    @EnvironmentObject private var shortcuts: ShortcutBindings
+
     @State private var micStatus: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var axTrusted: Bool = Permissions.accessibilityGranted
     @State private var inputMonitoringGranted: Bool = Permissions.inputMonitoringGranted
@@ -19,7 +21,7 @@ struct SettingsView: View {
                 HStack(alignment: .top) {
                     Image(systemName: "keyboard")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Hold left Option (⌥) to dictate")
+                        Text("Hold \(pttSymbol) to dictate")
                         Text("Press and hold to record, release to transcribe & paste.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -97,6 +99,11 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private var pttSymbol: String {
+        let keys = shortcuts.pushToTalk.displayKeys
+        return keys.isEmpty ? "?" : keys.joined()
     }
 
     private var micStatusText: String {

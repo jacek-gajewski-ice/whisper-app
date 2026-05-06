@@ -42,6 +42,7 @@ struct WhisperDictateApp: App {
         // from the menu, ⌘,, or the Dock icon.
         MenuBarExtra {
             MenuBarView(controller: controller)
+                .environmentObject(shortcutBindings)
         } label: {
             Image(systemName: controller.state.menuBarSymbol)
         }
@@ -50,6 +51,7 @@ struct WhisperDictateApp: App {
         // ⌘, opens this scene; the in-window Settings panel is the canonical surface.
         Settings {
             SettingsView()
+                .environmentObject(shortcutBindings)
         }
     }
 }
