@@ -28,6 +28,106 @@ enum Defaults {
     static let repasteBindingKey    = "shortcut.repaste"
     static let cancelBindingKey     = "shortcut.cancel"
 
+    // MARK: - Enhancement (LLM post-processing)
+
+    static let reEnhanceBindingKey                          = "shortcut.reEnhance"
+    static let enhancementProviderKey                       = "enhancement.provider"
+    static let enhancementSelectedPromptIdKey               = "enhancement.selectedPromptId"
+    static let enhancementCustomPromptsKey                  = "enhancement.customPrompts"
+    static let enhancementUseClipboardContextKey            = "enhancement.useClipboardContext"
+    static let enhancementUseSelectedTextContextKey         = "enhancement.useSelectedTextContext"
+    static let enhancementOllamaBaseURLKey                  = "enhancement.ollamaBaseURL"
+    static let enhancementClaudeCodeCLIArgsKey              = "enhancement.claudeCodeCLIArgs"
+    static let enhancementRetryOnTimeoutKey                 = "enhancement.retryOnTimeout"
+
+    private static func providerScopedKey(_ base: String, _ provider: EnhancementProviderKind) -> String {
+        "\(base).\(provider.rawValue)"
+    }
+
+    static func enhancementModelKey(for provider: EnhancementProviderKind) -> String {
+        providerScopedKey("enhancement.model", provider)
+    }
+
+    static func enhancementTimeoutKey(for provider: EnhancementProviderKind) -> String {
+        providerScopedKey("enhancement.timeoutSeconds", provider)
+    }
+
+    // MARK: - Enhancement accessors
+
+    static var enhancementProvider: EnhancementProviderKind {
+        guard let raw = UserDefaults.standard.string(forKey: enhancementProviderKey),
+              let kind = EnhancementProviderKind(rawValue: raw) else {
+            return .anthropic
+        }
+        return kind
+    }
+
+    static func setEnhancementProvider(_ kind: EnhancementProviderKind) {
+        UserDefaults.standard.set(kind.rawValue, forKey: enhancementProviderKey)
+    }
+
+    static func enhancementModel(for provider: EnhancementProviderKind) -> String {
+        UserDefaults.standard.string(forKey: enhancementModelKey(for: provider))
+            ?? provider.defaultModel
+    }
+
+    static func setEnhancementModel(_ model: String, for provider: EnhancementProviderKind) {
+        UserDefaults.standard.set(model, forKey: enhancementModelKey(for: provider))
+    }
+
+    static func enhancementTimeout(for provider: EnhancementProviderKind) -> Int {
+        let v = UserDefaults.standard.object(forKey: enhancementTimeoutKey(for: provider)) as? Int
+        return v ?? provider.defaultTimeoutSeconds
+    }
+
+    static func setEnhancementTimeout(_ seconds: Int, for provider: EnhancementProviderKind) {
+        UserDefaults.standard.set(seconds, forKey: enhancementTimeoutKey(for: provider))
+    }
+
+    static var enhancementSelectedPromptId: UUID? {
+        guard let s = UserDefaults.standard.string(forKey: enhancementSelectedPromptIdKey) else { return nil }
+        return UUID(uuidString: s)
+    }
+
+    static func setEnhancementSelectedPromptId(_ id: UUID) {
+        UserDefaults.standard.set(id.uuidString, forKey: enhancementSelectedPromptIdKey)
+    }
+
+    static var enhancementUseClipboardContext: Bool {
+        UserDefaults.standard.bool(forKey: enhancementUseClipboardContextKey)
+    }
+
+    static var enhancementUseSelectedTextContext: Bool {
+        UserDefaults.standard.bool(forKey: enhancementUseSelectedTextContextKey)
+    }
+
+    static var enhancementOllamaBaseURL: String {
+        let v = UserDefaults.standard.string(forKey: enhancementOllamaBaseURLKey)
+        return (v?.isEmpty == false ? v! : "http://localhost:11434")
+    }
+
+    static func setEnhancementOllamaBaseURL(_ url: String) {
+        UserDefaults.standard.set(url, forKey: enhancementOllamaBaseURLKey)
+    }
+
+    static var enhancementClaudeCodeCLIArgs: [String] {
+        if let data = UserDefaults.standard.data(forKey: enhancementClaudeCodeCLIArgsKey),
+           let decoded = try? JSONDecoder().decode([String].self, from: data),
+           !decoded.isEmpty {
+            return decoded
+        }
+        return ["claude", "-p", "{{user}}", "--append-system-prompt", "{{system}}"]
+    }
+
+    static func setEnhancementClaudeCodeCLIArgs(_ args: [String]) {
+        guard let data = try? JSONEncoder().encode(args) else { return }
+        UserDefaults.standard.set(data, forKey: enhancementClaudeCodeCLIArgsKey)
+    }
+
+    static var enhancementRetryOnTimeout: Bool {
+        UserDefaults.standard.bool(forKey: enhancementRetryOnTimeoutKey)
+    }
+
     static let defaultModelPath = "~/.local/share/whisper/ggml-large-v3-turbo.bin"
     static let homebrewWhisperCliPath = "/opt/homebrew/bin/whisper-cli"
     static let defaultLanguage = "pl"
