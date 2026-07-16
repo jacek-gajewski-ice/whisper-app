@@ -30,18 +30,26 @@ final class DictationController: ObservableObject {
         }
     }
 
+    enum TriggerKind {
+        case longHold
+        case quickTap
+    }
+
     @Published private(set) var state: State = .idle
     @Published private(set) var lastTranscript: String = ""
     @Published private(set) var lastRawTranscript: String = ""
+    @Published private(set) var audioLevel: Float = 0
 
     private let recorder = AudioRecorder()
     private let transcriber = Transcriber()
     private let paster = Paster()
     private let pttMonitor = PushToTalkMonitor()
     private var shortcuts: ShortcutManager?
+    private var floatingHUD: FloatingHUDWindowController?
     private let log = Log.category("Controller")
     let history = HistoryStore()
     private var recordingStart: Date?
+    private var levelTimer: DispatchSourceTimer?
 
     /// Owned externally and injected by `WhisperDictateApp`. Optional so
     /// existing call sites that construct a controller without enhancement
@@ -59,12 +67,13 @@ final class DictationController: ObservableObject {
     }
 
     init() {
-        pttMonitor.onPress = { [weak self] in self?.handlePttPress() }
-        pttMonitor.onRelease = { [weak self] in self?.handlePttRelease() }
+        pttMonitor.onLongHold = { [weak self] in self?.handlePttTrigger(.longHold) }
+        pttMonitor.onQuickTap = { [weak self] in self?.handlePttTrigger(.quickTap) }
         pttMonitor.start()
         let mgr = ShortcutManager(controller: self)
         mgr.start()
         shortcuts = mgr
+        floatingHUD = FloatingHUDWindowController(controller: self)
     }
 
     func toggle() {
@@ -78,18 +87,20 @@ final class DictationController: ObservableObject {
         }
     }
 
-    private func handlePttPress() {
-        switch state {
-        case .idle, .error:
+    /// Routes both push-to-talk gestures through one place so the trigger
+    /// table stays auditable. Long-hold from idle starts recording; either
+    /// gesture from .recording stops & transcribes; a quick-tap from idle
+    /// is intentionally ignored to avoid accidental starts.
+    func handlePttTrigger(_ kind: TriggerKind) {
+        switch (state, kind) {
+        case (.idle, .longHold), (.error, .longHold):
             startRecording()
-        case .recording, .transcribing:
-            log.info("PTT press ignored in state \(self.state.description, privacy: .public)")
-        }
-    }
-
-    private func handlePttRelease() {
-        if case .recording = state {
+        case (.idle, .quickTap), (.error, .quickTap):
+            log.info("PTT quick-tap from idle ignored")
+        case (.recording, _):
             stopAndTranscribe()
+        case (.transcribing, _):
+            log.info("PTT \(String(describing: kind), privacy: .public) ignored while transcribing")
         }
     }
 
@@ -116,6 +127,7 @@ final class DictationController: ObservableObject {
             try recorder.start(writingTo: url, deviceUID: uid.isEmpty ? nil : uid)
             recordingStart = Date()
             state = .recording
+            startLevelMetering()
             log.info("recording -> \(url.path, privacy: .public)")
             playSound(named: "Tink")
             performHaptic()
@@ -142,6 +154,7 @@ final class DictationController: ObservableObject {
     }
 
     private func stopAndTranscribe() {
+        stopLevelMetering()
         recorder.stop()
         state = .transcribing
         playSound(named: "Pop")
@@ -367,6 +380,7 @@ final class DictationController: ObservableObject {
     /// Bound to Esc by `ShortcutManager`.
     func cancel() {
         if case .recording = state {
+            stopLevelMetering()
             recorder.stop()
             try? FileManager.default.removeItem(at: recordingURL)
             recordingStart = nil
@@ -442,5 +456,27 @@ final class DictationController: ObservableObject {
     private func notify(title: String, body: String) {
         log.error("\(title): \(body)")
         NSSound(named: "Basso")?.play()
+    }
+
+    /// 30 Hz polling of the recorder's averagePower with EMA smoothing.
+    /// The smoothed value is published on the main actor for the HUD bars.
+    private func startLevelMetering() {
+        levelTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(33))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let raw = self.recorder.currentPower()
+            let alpha: Float = 0.3
+            self.audioLevel = self.audioLevel + alpha * (raw - self.audioLevel)
+        }
+        levelTimer = timer
+        timer.resume()
+    }
+
+    private func stopLevelMetering() {
+        levelTimer?.cancel()
+        levelTimer = nil
+        audioLevel = 0
     }
 }
