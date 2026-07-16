@@ -27,11 +27,15 @@ struct ClaudeCodeCLIClient: EnhancementProvider {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: resolved)
             proc.arguments = Array(substituted)
+            proc.environment = Self.augmentedEnvironment()
 
             let outPipe = Pipe()
             let errPipe = Pipe()
             proc.standardOutput = outPipe
             proc.standardError = errPipe
+            // claude waits up to 3s for stdin data when -p is set; redirect
+            // to /dev/null so it proceeds immediately.
+            proc.standardInput = FileHandle(forReadingAtPath: "/dev/null")
 
             proc.terminationHandler = { p in
                 let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
@@ -78,6 +82,7 @@ struct ClaudeCodeCLIClient: EnhancementProvider {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/which")
         proc.arguments = [expanded]
+        proc.environment = Self.augmentedEnvironment()
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = Pipe()
@@ -95,5 +100,15 @@ struct ClaudeCodeCLIClient: EnhancementProvider {
             throw EnhancementError.notConfigured("\(expanded) resolved to empty path")
         }
         return path
+    }
+
+    /// GUI-launched apps inherit a minimal PATH (no Homebrew, no `~/.local/bin`),
+    /// so `which claude` fails and `claude` itself can't shell out to `node`/`git`.
+    /// Prepend the standard install locations to whatever the parent PATH is.
+    private static func augmentedEnvironment() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        let extras = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+        env["PATH"] = env["PATH"].map { "\(extras):\($0)" } ?? extras
+        return env
     }
 }

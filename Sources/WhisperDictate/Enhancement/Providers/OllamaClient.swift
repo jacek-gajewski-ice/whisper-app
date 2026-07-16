@@ -17,6 +17,14 @@ struct OllamaClient: EnhancementProvider {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.timeoutInterval = TimeInterval(timeoutSeconds)
+        // num_ctx: Ollama's default is 2048, which silently truncates our
+        // seeded prompts (the Default prompt with few-shot examples + the
+        // language directive + a longer transcript can run ~1.5k–2.5k
+        // tokens). Truncation makes small models fall back to "just add
+        // punctuation" instead of applying the cleanup rules. 8192 leaves
+        // generous headroom for any prompt + transcript we'd realistically
+        // produce. num_predict: -1 = no output cap (Ollama default for chat
+        // is unlimited but be explicit).
         let body: [String: Any] = [
             "model": model,
             "messages": [
@@ -24,7 +32,11 @@ struct OllamaClient: EnhancementProvider {
                 ["role": "user",   "content": userMessage],
             ],
             "stream": false,
-            "options": ["temperature": 0.3]
+            "options": [
+                "temperature": 0.3,
+                "num_ctx": 8192,
+                "num_predict": -1,
+            ]
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 

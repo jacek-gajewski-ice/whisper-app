@@ -6,6 +6,9 @@ struct MenuBarView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
 
+    @AppStorage(Defaults.enhanceTranscriptionKey) private var enhance: Bool = false
+    @AppStorage(Defaults.languageKey) private var language: String = Defaults.defaultLanguage
+
     var body: some View {
         Text(controller.state.description)
             .font(.system(.body, design: .rounded))
@@ -24,6 +27,16 @@ struct MenuBarView: View {
         Button("Open WhisperDictate…") {
             openWindow(id: "WhisperDictate")
             NSApp.activate(ignoringOtherApps: true)
+        }
+
+        Divider()
+
+        Toggle("Enhance transcriptions", isOn: $enhance)
+
+        Picker("Language", selection: $language) {
+            Text("Polish").tag("pl")
+            Text("English").tag("en")
+            Text("Auto-detect").tag("auto")
         }
 
         if !controller.lastTranscript.isEmpty {

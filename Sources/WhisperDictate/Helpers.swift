@@ -116,7 +116,23 @@ enum Defaults {
            !decoded.isEmpty {
             return decoded
         }
-        return ["claude", "-p", "{{user}}", "--append-system-prompt", "{{system}}"]
+        // `--system-prompt` (not `--append-`) replaces claude's default
+        // coding-agent persona; without it, claude treats the transcript as
+        // a coding question and asks clarifying questions instead of
+        // cleaning text. `--tools ""` + `--disable-slash-commands` +
+        // `--setting-sources ""` keep the run free of CLAUDE.md auto-load,
+        // skill resolution, and tool dispatch — none of which we want for a
+        // simple text rewrite. Default model: Haiku (cheapest against
+        // Pro/Max plan quota).
+        return [
+            "claude",
+            "-p", "{{user}}",
+            "--system-prompt", "{{system}}",
+            "--model", "claude-haiku-4-5",
+            "--setting-sources", "",
+            "--disable-slash-commands",
+            "--tools", "",
+        ]
     }
 
     static func setEnhancementClaudeCodeCLIArgs(_ args: [String]) {

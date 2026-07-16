@@ -22,6 +22,10 @@ import Foundation
         #expect(body["model"] as? String == "llama3")
         let opts = body["options"] as? [String: Any]
         #expect(opts?["temperature"] as? Double == 0.3)
+        // Override Ollama's 2048-token default; truncation breaks instruction-following
+        // on our seeded prompts.
+        #expect(opts?["num_ctx"] as? Int == 8192)
+        #expect(opts?["num_predict"] as? Int == -1)
     }
 
     @Test func listModels_parses_tags() async throws {

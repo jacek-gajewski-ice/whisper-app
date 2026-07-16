@@ -227,6 +227,7 @@ final class DictationController: ObservableObject {
                     selectedText: selected,
                     clipboardText: clipboard,
                     dictionaryRules: rules,
+                    language: Defaults.language,
                     retryOnTimeout: Defaults.enhancementRetryOnTimeout
                 )
                 self.finishWithEnhanced(raw: raw, result: result, start: start, stop: stop)
@@ -313,6 +314,7 @@ final class DictationController: ObservableObject {
                     selectedText: nil,
                     clipboardText: nil,
                     dictionaryRules: Defaults.loadDictionaryRules() ?? [],
+                    language: Defaults.language,
                     retryOnTimeout: Defaults.enhancementRetryOnTimeout
                 )
                 self.lastTranscript = result.enhancedText

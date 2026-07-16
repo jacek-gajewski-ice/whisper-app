@@ -131,6 +131,12 @@ struct AIProvidersPanel: View {
             }
             HStack {
                 Button("+ arg") { cliArgs.append("") }.buttonStyle(.bordered)
+                Button("Reset to defaults") {
+                    UserDefaults.standard.removeObject(
+                        forKey: Defaults.enhancementClaudeCodeCLIArgsKey)
+                    cliArgs = Defaults.enhancementClaudeCodeCLIArgs
+                }
+                .buttonStyle(.bordered)
                 Spacer()
             }
             Text("`{{user}}` and `{{system}}` are substituted at runtime. No shell parsing.")

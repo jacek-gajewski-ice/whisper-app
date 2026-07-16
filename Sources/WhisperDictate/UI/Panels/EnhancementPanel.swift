@@ -4,6 +4,7 @@ struct EnhancementPanel: View {
     @AppStorage(Defaults.enhanceTranscriptionKey) private var enhance: Bool = false
     @AppStorage(Defaults.enhancementUseClipboardContextKey)    private var useClipboard: Bool = false
     @AppStorage(Defaults.enhancementUseSelectedTextContextKey) private var useSelected: Bool = false
+    @AppStorage(Defaults.languageKey) private var language: String = Defaults.defaultLanguage
 
     @EnvironmentObject private var promptStore: PromptStore
     @EnvironmentObject private var enhancementService: EnhancementService
@@ -42,18 +43,9 @@ struct EnhancementPanel: View {
 
     private var masterToggleCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Auto-enhance every transcription")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Color.dsText)
-                    Text("Runs the active prompt after each dictation.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.dsText3)
-                }
-                Spacer()
-                DSToggle(isOn: $enhance)
-            }
+            autoEnhanceRow
+            DSHairline()
+            languageRow
             if enhance, let warning = configurationWarning {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -72,6 +64,43 @@ struct EnhancementPanel: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .panelStyle()
+    }
+
+    private var autoEnhanceRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Auto-enhance every transcription")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.dsText)
+                Text("Runs the active prompt after each dictation.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.dsText3)
+            }
+            Spacer()
+            DSToggle(isOn: $enhance)
+        }
+    }
+
+    private var languageRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Language")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.dsText)
+                Text("Drives both whisper transcription and the language the LLM replies in.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.dsText3)
+            }
+            Spacer()
+            Picker("", selection: $language) {
+                Text("Polish").tag("pl")
+                Text("English").tag("en")
+                Text("Auto-detect").tag("auto")
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+        }
     }
 
     private var promptList: some View {
@@ -250,6 +279,7 @@ struct EnhancementPanel: View {
                 selectedText: useSelected ? SelectedTextService.currentSelectedText() : nil,
                 clipboardText: useClipboard ? NSPasteboard.general.string(forType: .string) : nil,
                 dictionaryRules: Defaults.loadDictionaryRules() ?? [],
+                language: language,
                 retryOnTimeout: Defaults.enhancementRetryOnTimeout
             )
             testOutput = result.enhancedText
