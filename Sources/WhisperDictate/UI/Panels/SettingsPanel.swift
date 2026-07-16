@@ -58,6 +58,12 @@ struct SettingsPanel: View {
                     title: "Cancel current recording",
                     sub: "Discards in-progress audio without pasting."
                 )
+                DSHairline()
+                ShortcutRecorderRow(
+                    kind: .reEnhance,
+                    title: "Re-enhance last transcription",
+                    sub: "Re-runs the active prompt against your last raw transcript."
+                )
             }
 
             section("Recording Feedback") {

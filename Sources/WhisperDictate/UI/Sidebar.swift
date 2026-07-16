@@ -59,7 +59,7 @@ struct Sidebar: View {
     private var navList: some View {
         VStack(alignment: .leading, spacing: 1) {
             sectionLabel("Workspace")
-            ForEach([Route.dashboard, .transcribe, .history, .models, .enhancement]) { r in
+            ForEach([Route.dashboard, .transcribe, .history, .models, .enhancement, .aiProviders]) { r in
                 NavRow(route: r)
             }
 

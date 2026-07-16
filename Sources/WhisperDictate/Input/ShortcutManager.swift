@@ -7,7 +7,8 @@ import AppKit
 @MainActor
 final class ShortcutManager {
     private weak var controller: DictationController?
-    private var monitor: Any?
+    private var globalMonitor: Any?
+    private var localMonitor: Any?
     private var paused = false
     private let log = Log.category("Shortcuts")
 
@@ -22,19 +23,29 @@ final class ShortcutManager {
     }
 
     func start() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        guard globalMonitor == nil else { return }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.handle(event)
         }
-        log.info("global shortcuts installed")
+        // Local monitor handles events delivered to our own app (so Esc /
+        // toggle / re-paste keep working when the dashboard window is
+        // frontmost). Returning the event preserves normal propagation —
+        // the in-window text editors keep receiving keystrokes.
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.handle(event)
+            return event
+        }
+        log.info("shortcuts installed (global + local)")
     }
 
     func stop() {
-        if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+        if let m = globalMonitor { NSEvent.removeMonitor(m); globalMonitor = nil }
+        if let m = localMonitor { NSEvent.removeMonitor(m); localMonitor = nil }
     }
 
     deinit {
-        if let m = monitor { NSEvent.removeMonitor(m) }
+        if let m = globalMonitor { NSEvent.removeMonitor(m) }
+        if let m = localMonitor { NSEvent.removeMonitor(m) }
     }
 
     private func handle(_ event: NSEvent) {
@@ -48,12 +59,15 @@ final class ShortcutManager {
             DispatchQueue.main.async { [weak self] in self?.controller?.repasteLast() }
         } else if matches(.cancel, keyCode: kc, eventFlags: raw) {
             DispatchQueue.main.async { [weak self] in self?.controller?.cancel() }
+        } else if matches(.reEnhance, keyCode: kc, eventFlags: raw) {
+            DispatchQueue.main.async { [weak self] in self?.controller?.reEnhanceLast() }
         }
     }
 
     private func matches(_ kind: ShortcutKind, keyCode: UInt16, eventFlags: UInt) -> Bool {
         let b = Defaults.binding(for: kind)
         guard !b.isBareModifier else { return false }
+        guard b.keyCode != 0 else { return false }   // unbound
         return keyCode == b.keyCode && b.matches(eventFlags: eventFlags)
     }
 }

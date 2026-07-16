@@ -105,6 +105,13 @@ struct ShortcutBinding: Codable, Equatable {
         keyCode: 0x35, // kVK_Escape
         modifierFlags: 0,
         keyLabel: "Esc")
+
+    /// Default unbound — keyCode 0 with no modifiers means "no shortcut",
+    /// rendered as "—" by `displayKeys`.
+    static let reEnhanceDefault = ShortcutBinding(
+        keyCode: 0,
+        modifierFlags: 0,
+        keyLabel: nil)
 }
 
 enum ShortcutKind: String, CaseIterable, Identifiable {
@@ -112,6 +119,7 @@ enum ShortcutKind: String, CaseIterable, Identifiable {
     case toggle
     case repaste
     case cancel
+    case reEnhance
 
     var id: String { rawValue }
 
@@ -121,6 +129,7 @@ enum ShortcutKind: String, CaseIterable, Identifiable {
         case .toggle:     return Defaults.toggleBindingKey
         case .repaste:    return Defaults.repasteBindingKey
         case .cancel:     return Defaults.cancelBindingKey
+        case .reEnhance:  return Defaults.reEnhanceBindingKey
         }
     }
 
@@ -130,18 +139,19 @@ enum ShortcutKind: String, CaseIterable, Identifiable {
         case .toggle:     return .toggleDefault
         case .repaste:    return .repasteDefault
         case .cancel:     return .cancelDefault
+        case .reEnhance:  return .reEnhanceDefault
         }
     }
 
     /// Push-to-talk fires on a held modifier; the others are key-down combos.
     var allowsBareModifier: Bool { self == .pushToTalk }
 
-    /// Cancel can be a bare key (Esc); toggle/repaste must include a modifier
+    /// Cancel can be a bare key (Esc); the others must include a modifier
     /// so they don't collide with normal typing.
     var requiresModifier: Bool {
         switch self {
         case .pushToTalk, .cancel: return false
-        case .toggle, .repaste:    return true
+        case .toggle, .repaste, .reEnhance: return true
         }
     }
 }
@@ -162,6 +172,7 @@ final class ShortcutBindings: ObservableObject {
     @Published private(set) var toggle: ShortcutBinding
     @Published private(set) var repaste: ShortcutBinding
     @Published private(set) var cancel: ShortcutBinding
+    @Published private(set) var reEnhance: ShortcutBinding
     @Published private(set) var recording: ShortcutKind?
 
     init() {
@@ -169,6 +180,7 @@ final class ShortcutBindings: ObservableObject {
         toggle     = Defaults.binding(for: .toggle)
         repaste    = Defaults.binding(for: .repaste)
         cancel     = Defaults.binding(for: .cancel)
+        reEnhance  = Defaults.binding(for: .reEnhance)
     }
 
     func binding(for kind: ShortcutKind) -> ShortcutBinding {
@@ -177,6 +189,7 @@ final class ShortcutBindings: ObservableObject {
         case .toggle:     return toggle
         case .repaste:    return repaste
         case .cancel:     return cancel
+        case .reEnhance:  return reEnhance
         }
     }
 
@@ -187,6 +200,7 @@ final class ShortcutBindings: ObservableObject {
         case .toggle:     toggle = binding
         case .repaste:    repaste = binding
         case .cancel:     cancel = binding
+        case .reEnhance:  reEnhance = binding
         }
         NotificationCenter.default.post(name: .shortcutBindingsChanged, object: nil)
     }

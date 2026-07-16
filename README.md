@@ -1,6 +1,6 @@
 # WhisperDictate
 
-A native macOS menu-bar dictation app. Hold **left Option (⌥)** to record, release to transcribe and paste.
+A native macOS menu-bar dictation app. Hold **left Option (⌥)** to start recording, tap it again to transcribe and paste.
 
 Backed by [whisper.cpp](https://github.com/ggerganov/whisper.cpp) running locally — no cloud, no telemetry, no subscription.
 
@@ -38,13 +38,13 @@ The app appears in your menu bar (mic icon). No Dock icon, no main window — `L
 
 ## Usage
 
-- **Hold the push-to-dictate key** (default: left ⌥) → recording starts (Tink sound).
-- **Release** → recording stops, whisper.cpp transcribes (~1–2s for short utterances on M-series), text is pasted into the foreground app.
+- **Hold the push-to-dictate key** (default: left ⌥) for ~⅓ second → recording starts (Tink sound). You can let go — recording keeps running.
+- **Tap the key again** (quick tap or another hold) → recording stops, whisper.cpp transcribes (~1–2s for short utterances on M-series), text is pasted into the foreground app.
 - The transcript also goes to the clipboard, so if auto-paste is disabled or Accessibility is denied you can paste manually with ⌘V.
 
-The menu bar dropdown shows the currently bound hotkey and exposes a manual "Start Recording" item, plus "Open WhisperDictate…" for the full dashboard window.
+While a dictation is in flight, a floating pill near the bottom of the active screen shows the live input level (recording) or a spinner (transcribing). The menu bar dropdown shows the currently bound hotkey and exposes a manual "Start Recording" item, plus "Open WhisperDictate…" for the full dashboard window.
 
-A 150 ms hold-debounce filters out incidental modifier taps (e.g. ⌥-e for special characters), so brief presses don't trigger a recording.
+The 350 ms hold threshold plus chord detection filter out incidental modifier use (⌥-e for special characters, ⌥-click, ⌥+key shortcuts) — chords and brief taps never start a recording; a quick tap only ever *stops* one already running.
 
 ## The dashboard window
 
@@ -58,7 +58,7 @@ Open via the menu-bar dropdown ("Open WhisperDictate…"). The dashboard is the 
 | AI Models    | Browse, download, and switch between Whisper models. Selection takes effect on the next dictation. |
 | Audio Input  | Pick a specific input device (e.g. headset mic) instead of the system default.                     |
 | Dictionary   | Per-replacement rules applied post-transcription (e.g. `claude code` → `Claude Code`).             |
-| Enhancement  | Style picker UI — currently disconnected from the pipeline (see CLAUDE.md "What's still open").    |
+| Enhancement  | AI post-processing: prompt picker/editor, output language, and a test-run against the active provider. |
 | Permissions  | Live status for Microphone / Input Monitoring / Accessibility, with deep links to System Settings. |
 | Settings     | Shortcuts, recording feedback, and behavior toggles (table below).                                 |
 
@@ -68,13 +68,13 @@ The dashboard's Settings tab is the canonical surface. **⌘,** from the menu ba
 
 | Setting                          | Default                                                          |
 |----------------------------------|------------------------------------------------------------------|
-| Push-to-dictate shortcut         | hold left ⌥ (configurable, supports bare modifiers and combos)   |
+| Push-to-dictate shortcut         | hold left ⌥ to start, tap to stop (configurable, supports bare modifiers and combos) |
 | Toggle dictation shortcut        | unset                                                            |
 | Re-paste last transcription      | unset                                                            |
 | Cancel current recording         | unset                                                            |
 | Sound cue on start & stop        | on                                                               |
 | Haptic tap on Magic Trackpad     | off                                                              |
-| Auto-enhance every transcription | off (toggle present; backend not wired — see CLAUDE.md)          |
+| Auto-enhance every transcription | off                                                              |
 | Auto-paste after dictation       | on                                                               |
 | Launch at login                  | off                                                              |
 | Model path                       | `~/.local/share/whisper/ggml-large-v3-turbo.bin`                 |
@@ -123,7 +123,7 @@ Recipient install (Apple Silicon Mac):
    ```
 3. Open the app → grant Microphone / Input Monitoring / Accessibility on first prompt.
 4. AI Models tab → click **Download** on the model they want (Large v3 Turbo is a good default at 1.6 GB).
-5. Hold the push-to-dictate key (default ⌥) → speak → release → text pastes.
+5. Hold the push-to-dictate key (default ⌥) → speak → tap the key again → text pastes.
 
 Limitations:
 - Every rebuild you ship, they redo step 2 (`xattr`).

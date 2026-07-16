@@ -61,6 +61,7 @@ final class AudioRecorder {
             restorePreviousInput()
             throw AudioRecorderError.prepareFailed
         }
+        r.isMeteringEnabled = true
         guard r.record() else {
             log.error("record() returned false")
             restorePreviousInput()
@@ -75,6 +76,21 @@ final class AudioRecorder {
         recorder?.stop()
         recorder = nil
         restorePreviousInput()
+    }
+
+    /// Current input level normalized to 0…1. Returns 0 when not recording.
+    /// Maps `averagePower` (in dB) through a -50…0 → 0…1 curve. -160 dB
+    /// (the AVFoundation "silence" sentinel) clamps to 0.
+    func currentPower() -> Float {
+        guard let recorder, recorder.isRecording else { return 0 }
+        recorder.updateMeters()
+        let db = recorder.averagePower(forChannel: 0)
+        return Self.normalizePower(db: db)
+    }
+
+    static func normalizePower(db: Float) -> Float {
+        let normalized = (db + 50) / 50
+        return max(0, min(1, normalized))
     }
 
     private func restorePreviousInput() {

@@ -35,6 +35,15 @@ final class HistoryStore: ObservableObject {
         save()
     }
 
+    /// Replaces the most recent record (records are stored newest-first).
+    /// Used by `DictationController.reEnhanceLast` so re-running enhancement
+    /// on the same transcript doesn't add a duplicate row.
+    func replaceLast(_ record: HistoryRecord) {
+        guard !records.isEmpty else { return }
+        records[0] = record
+        save()
+    }
+
     func deleteAll() {
         records.removeAll()
         save()
@@ -69,7 +78,7 @@ final class HistoryStore: ObservableObject {
     func filtered(query: String, chip: String, now: Date = Date(), calendar: Calendar = .current) -> [HistoryRecord] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return records.filter { r in
-            if !q.isEmpty, !r.text.lowercased().contains(q) { return false }
+            if !q.isEmpty, !r.displayText.lowercased().contains(q) { return false }
             switch chip {
             case "Today":
                 return calendar.isDateInToday(r.timestamp)

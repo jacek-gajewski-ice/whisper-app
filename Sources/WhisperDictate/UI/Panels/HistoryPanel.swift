@@ -143,7 +143,7 @@ private struct HistoryRow: View {
                     .foregroundStyle(Color.dsText3)
                     .frame(width: 56, alignment: .leading)
 
-                Text(row.text)
+                Text(row.displayText)
                     .font(.system(size: 12))
                     .foregroundStyle(Color.dsText)
                     .lineLimit(2)
@@ -164,7 +164,7 @@ private struct HistoryRow: View {
 
                 if hover || selected {
                     HStack(spacing: 4) {
-                        IconButton(symbol: "doc.on.doc") { copy(row.text) }
+                        IconButton(symbol: "doc.on.doc") { copy(row.displayText) }
                         IconButton(symbol: "trash", danger: true) { onDelete() }
                     }
                 } else {
@@ -216,7 +216,7 @@ private struct HistoryDetail: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Full transcript · \(row.hhmm)")
                 .dsSmallCaps()
-            Text(row.text)
+            Text(row.displayText)
                 .font(.system(size: 13))
                 .foregroundStyle(Color.dsText)
                 .frame(maxWidth: .infinity, alignment: .leading)

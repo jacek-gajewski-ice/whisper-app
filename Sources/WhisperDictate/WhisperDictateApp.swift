@@ -21,6 +21,11 @@ struct WhisperDictateApp: App {
     @StateObject private var controller = DictationController()
     @StateObject private var deviceCatalog = AudioDeviceCatalog()
     @StateObject private var shortcutBindings = ShortcutBindings()
+    @StateObject private var promptStore = PromptStore()
+    @StateObject private var enhancementService = EnhancementService()
+    @StateObject private var router = Router()
+
+    @State private var enhancementWired = false
 
     var body: some Scene {
         // Primary window: redesigned dashboard with sidebar + per-page detail.
@@ -31,7 +36,17 @@ struct WhisperDictateApp: App {
                 .environmentObject(controller.history)
                 .environmentObject(deviceCatalog)
                 .environmentObject(shortcutBindings)
+                .environmentObject(promptStore)
+                .environmentObject(enhancementService)
+                .environmentObject(router)
                 .frame(minWidth: 960, minHeight: 640)
+                .onAppear {
+                    if !enhancementWired {
+                        controller.enhancementService = enhancementService
+                        controller.promptStore = promptStore
+                        enhancementWired = true
+                    }
+                }
         }
         .defaultSize(width: 1080, height: 720)
         .commands {
@@ -43,6 +58,13 @@ struct WhisperDictateApp: App {
         MenuBarExtra {
             MenuBarView(controller: controller)
                 .environmentObject(shortcutBindings)
+                .onAppear {
+                    if !enhancementWired {
+                        controller.enhancementService = enhancementService
+                        controller.promptStore = promptStore
+                        enhancementWired = true
+                    }
+                }
         } label: {
             Image(systemName: controller.state.menuBarSymbol)
         }
