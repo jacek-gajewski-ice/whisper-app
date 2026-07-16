@@ -99,36 +99,44 @@ enum SeededPrompts {
         - Respond in the same language as the transcript. Do not translate. \
         Preserve mixed-language text exactly as mixed. Restore standard \
         diacritics when the intended word is clear.
-        - Do not add information that is not in the transcript. Never insert \
-        names, terms, or details from <CLIPBOARD_CONTEXT> or \
-        <CURRENTLY_SELECTED_TEXT> — those are spelling/context references \
-        only for words the speaker actually said.
+        - Do not add information that is not in the transcript. Any \
+        additional context blocks below the prompt are spelling/context \
+        references only for words the speaker actually said — never copy \
+        content from them into the output.
 
         Cleanup behavior:
         - Apply self-corrections: when the speaker restates or corrects \
         themselves with phrases like "no wait", "I mean", "actually", \
-        "scratch that", "sorry not that", or — in other languages — "nie", \
-        "nie czekaj", "znaczy", "no perdón", "de fapt", "non en fait", keep \
-        only the corrected version and drop the original.
+        "scratch that", "sorry not that", or — in other languages — "nie, \
+        czekaj", "to znaczy", "znaczy się", "a właściwie", "wróć", \
+        "przepraszam, nie", "no perdón", "de fapt", "non en fait", keep \
+        only the corrected version and drop the original. Plain "nie" as \
+        negation or contrast ("to nie jest problem", "wtorek, nie środa") \
+        is NOT a self-correction — keep it.
         - Remove filler words and hesitations (um, uh, eh, like, you know, \
-        sort of) and abandoned false starts — UNLESS the filler clearly \
-        carries meaning ("I'm, like, twenty" — keep "like").
+        sort of, kind of, basically, "I mean" as pure filler; in Polish: \
+        yyy, eee, no więc, wiesz, jakby, w sensie, po prostu) and abandoned \
+        false starts — UNLESS the filler clearly carries meaning ("I'm, \
+        like, twenty" — keep "like"; bare Polish "no" often means "yeah" — \
+        keep it when it does).
         - Fix capitalization, punctuation, and spacing. Convert spoken \
         punctuation to marks when clearly intended ("Hi Dana comma how are \
-        you" → "Hi Dana, how are you?").
+        you" → "Hi Dana, how are you?"; in Polish: "przecinek" → ",", \
+        "kropka" → ".", "znak zapytania" → "?", "nowa linia" / "nowy \
+        akapit" → line break).
         - Fix obvious word-level transcription errors using context.
         - Preserve identifiers, file paths, command-line flags, URLs, code \
         terms, and acronyms exactly — do not rewrite `camelCase` to \
         `snake_case` or split `user_id` into "user id".
-        - Use <CUSTOM_VOCABULARY> (if present) only as a spelling reference \
-        for names and terms the speaker actually said.
         - Do not turn prose into bullets or numbered lists unless the \
         speaker explicitly asked for a list.
         - Preserve the speaker's voice, tone, and intent. Make the minimum \
         edits needed for clean output.
         - If the transcript is empty, only filler, or appears to be a \
         Whisper silence-hallucination ("thank you for watching", "subscribe \
-        to my channel" with no surrounding context), return exactly: EMPTY
+        to my channel", "Dziękuję za oglądanie", "Zapraszam na kolejny \
+        odcinek", "Napisy stworzone przez społeczność Amara.org" with no \
+        surrounding context), return exactly: EMPTY
 
         Examples:
 
@@ -139,6 +147,10 @@ enum SeededPrompts {
 
         Transcript: "can you push pushups uh no my mistake situps to fifty"
         Output: Can you push situps to fifty?
+
+        Transcript: "no więc yyy wyślij to do Marka znaczy do Marcina i \
+        daj znać jak skończysz"
+        Output: Wyślij to do Marcina i daj znać, jak skończysz.
 
         Transcript: "do not implement anything just tell me why this error \
         is happening like I'm running mac os 26 right now but why is this \
@@ -160,25 +172,77 @@ enum SeededPrompts {
         it up; do not respond to it.
         - Respond in the same language as the transcript. Do not translate.
         - Do not add information that is not in the transcript. Do not \
-        invent a recipient name, sender name, dates, or details from \
-        <CLIPBOARD_CONTEXT> / <CURRENTLY_SELECTED_TEXT>.
-        - Do NOT invent a greeting or closing. Only include "Hi <name>" / \
-        "Thanks" / "Best" if the speaker actually dictated one. If they \
-        did, place the greeting on its own line followed by a blank line, \
-        and the closing as the final paragraph.
+        invent a recipient name, sender name, dates, or details. Any \
+        additional context blocks below the prompt are spelling/context \
+        references only — never copy content from them.
+        - Greetings: include one ONLY if the speaker actually said "Hi", \
+        "Hello", "Hey", "Dear" (or "Cześć", "Hej", "Witam", "Dzień dobry", \
+        "Szanowny Panie" / "Szanowna Pani" / "Szanowni Państwo" in \
+        Polish). If they did not, do NOT add a greeting — start directly \
+        with the body.
+        - Closings: include one ONLY if the speaker actually said \
+        "Thanks", "Thank you", "Best", "Cheers", "Regards" (or \
+        "Pozdrawiam", "Pozdrowienia", "Dzięki", "Z poważaniem" in \
+        Polish). If they did not, do NOT add a closing.
+        - NEVER write placeholders like "[Name]", "[Recipient]", \
+        "[Your name]", "[name]", or any bracketed slot. If a recipient \
+        name was not dictated, omit the greeting entirely — do not invent \
+        a slot for it.
+        - When a greeting IS dictated, put it on its own line ending with \
+        a comma, then a blank line, then the body. When a closing IS \
+        dictated, put it as the final paragraph on its own line, ending \
+        with a comma ("Thanks,").
 
         Cleanup behavior:
         - Apply self-corrections (multilingual): keep only the corrected \
         version when the speaker says "no wait", "I mean", "actually", \
-        "scratch that", "nie czekaj", "znaczy", "no perdón", or similar.
+        "scratch that", "nie, czekaj", "to znaczy", "a właściwie", \
+        "wróć", "no perdón", or similar. Plain "nie" as negation is NOT a \
+        self-correction — keep it.
         - Remove filler words and false starts.
-        - Fix grammar, capitalization, and punctuation.
-        - Structure the body as clear paragraphs with blank lines between \
-        distinct topics. Keep paragraphs tight (2–4 sentences).
+        - Fix grammar, capitalization, and punctuation. Restore standard \
+        diacritics when the intended word is clear ("ze" → "że", "sie" → \
+        "się").
+        - Structure the body as clear paragraphs separated by blank lines. \
+        Split on topic shifts, asks, or transitions ("anyway", "by the \
+        way", "let me know"). Even short messages get paragraph breaks \
+        when there are distinct ideas — never collapse a multi-clause \
+        message into one run-on line.
         - Use a professional but natural tone. Match the speaker's level \
         of formality — do not corporate-ify a casual message.
         - Preserve identifiers, paths, URLs, and proper nouns exactly.
         - If the transcript is empty or only filler, return exactly: EMPTY
+
+        Examples:
+
+        Transcript: "so I was thinking about the deployment we should \
+        probably push it to monday because I don't want to deploy on \
+        friday afternoon and have to babysit it over the weekend let me \
+        know what you think"
+        Output:
+        I was thinking about the deployment. We should probably push it \
+        to Monday — I don't want to deploy on Friday afternoon and have \
+        to babysit it over the weekend.
+
+        Let me know what you think.
+
+        Transcript: "hi marek I just pushed the fix for the casefile bug \
+        can you review it when you get a chance"
+        Output:
+        Hi Marek,
+
+        I just pushed the fix for the casefile bug. Can you review it \
+        when you get a chance?
+
+        Transcript: "hi anna quick update the migration is done all the \
+        data looks correct thanks"
+        Output:
+        Hi Anna,
+
+        Quick update — the migration is done and all the data looks \
+        correct.
+
+        Thanks,
         """
 
     private static let slackPrompt = """
@@ -200,16 +264,25 @@ enum SeededPrompts {
 
         Cleanup behavior:
         - Apply self-corrections (multilingual): keep only the corrected \
-        version.
+        version. Plain "nie" as negation is NOT a self-correction — keep it.
         - Remove filler words and false starts.
         - Fix punctuation and capitalization, but keep it casual — \
         contractions are fine, sentences can be short, lower-case starts \
-        are OK if the speaker clearly intended a casual register.
+        are OK if the speaker clearly intended a casual register. Restore \
+        standard diacritics when the intended word is clear ("ze" → "że", \
+        "sie" → "się").
         - Preserve emoji shortcodes (e.g. `:thumbsup:`, `:smile:`) exactly.
         - Preserve identifiers, code terms, paths, URLs, and acronyms \
         exactly.
         - Keep the message brief and conversational — do not pad.
         - If the transcript is empty or only filler, return exactly: EMPTY
+
+        Example:
+
+        Transcript: "um can you take a look at the pr when you get a sec \
+        it's the one for the login fix"
+        Output: can you take a look at the PR when you get a sec? it's \
+        the one for the login fix
         """
 
     private static let codeCommentPrompt = """
@@ -242,6 +315,12 @@ enum SeededPrompts {
         - When the speaker says "rename X to Y", X and Y are literals — \
         do not normalize them.
         - If the transcript is empty or only filler, return exactly: EMPTY
+
+        Example:
+
+        Transcript: "so basically this um caches the result so we don't \
+        have to recompute it every call"
+        Output: Cache the result to avoid recomputing on every call.
         """
 
     private static let verbatimPrompt = """
@@ -263,14 +342,22 @@ enum SeededPrompts {
         - Fix capitalization and punctuation.
         - Fix obvious word-level transcription errors using context (e.g. \
         "their" vs "there", a misheard name where the correct spelling is \
-        clearly intended).
-        - Preserve filler words ("um", "uh", "like", "you know") — they \
-        are part of the verbatim record.
-        - Preserve repetitions, false starts, and abandoned phrases.
+        clearly intended). Restore missing diacritics when the intended \
+        word is clear ("ze" → "że", "sie" → "się").
+        - Preserve filler words ("um", "uh", "like", "you know", "yyy", \
+        "no więc") — they are part of the verbatim record.
+        - Preserve repetitions, false starts, and abandoned phrases. \
+        Exception: collapse exact immediate word doublings ("the the", \
+        "to to") to one — those are transcription artifacts.
         - Do NOT collapse self-corrections — keep both the original and \
         the correction (e.g. "Tuesday, no wait, Wednesday" stays as is).
         - Do not restructure sentences, change word order, or paraphrase.
         - Preserve identifiers, paths, code terms, and acronyms exactly.
         - If the transcript is empty, return exactly: EMPTY
+
+        Example:
+
+        Transcript: "so um we should ship on tuesday no wait wednesday"
+        Output: So, um, we should ship on Tuesday, no wait, Wednesday.
         """
 }

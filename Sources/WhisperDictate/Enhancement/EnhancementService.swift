@@ -33,31 +33,64 @@ final class EnhancementService: ObservableObject {
     }
 
     /// Concatenate the prompt's system text with optional context blocks.
+    /// `language` is an ISO-ish code ("pl", "en", "auto"); when "pl" or "en"
+    /// a hard language lock is appended last so the model can't drift into
+    /// another language regardless of the prompt's "respond in same language"
+    /// rule (small instruction-tuned models leak English when the system
+    /// prompt is English but the input is Polish).
     nonisolated static func buildSystemMessage(
         prompt: CustomPrompt,
         selectedText: String?,
         clipboardText: String?,
-        dictionaryRules: [MockDictRule]
+        dictionaryRules: [MockDictRule],
+        language: String? = nil
     ) -> String {
         var parts: [String] = [prompt.systemText]
 
         if let s = selectedText, !s.isEmpty {
-            parts.append("\n<CURRENTLY_SELECTED_TEXT>\n\(s)\n</CURRENTLY_SELECTED_TEXT>")
+            parts.append(
+                "\n<CURRENTLY_SELECTED_TEXT note=\"text currently selected in the target app; "
+                + "spelling/context reference only — never copy content from it into the output\">"
+                + "\n\(s)\n</CURRENTLY_SELECTED_TEXT>")
         }
         if let c = clipboardText, !c.isEmpty {
-            parts.append("\n<CLIPBOARD_CONTEXT>\n\(c)\n</CLIPBOARD_CONTEXT>")
+            parts.append(
+                "\n<CLIPBOARD_CONTEXT note=\"text currently on the clipboard; "
+                + "spelling/context reference only — never copy content from it into the output\">"
+                + "\n\(c)\n</CLIPBOARD_CONTEXT>")
         }
         if !dictionaryRules.isEmpty {
             parts.append(buildVocabularyBlock(dictionaryRules))
         }
+        if let directive = languageDirective(for: language) {
+            parts.append(directive)
+        }
         return parts.joined()
+    }
+
+    nonisolated private static func languageDirective(for code: String?) -> String? {
+        switch code {
+        case "pl":
+            return "\n\nLANGUAGE: The user is dictating in Polish. Your output MUST be in Polish — "
+                + "do not translate or switch languages. Keep English technical terms embedded in the "
+                + "Polish speech in English, and use correct Polish diacritics (ą, ć, ę, ł, ń, ó, ś, ź, ż). "
+                + "Exception: if the prompt above explicitly requires a specific output language "
+                + "(e.g. code comments in English), that rule wins."
+        case "en":
+            return "\n\nLANGUAGE: The user is dictating in English. Your output MUST be in English."
+        default:
+            return nil
+        }
     }
 
     nonisolated private static func buildVocabularyBlock(_ rules: [MockDictRule]) -> String {
         let limit = 100
         let kept = rules.prefix(limit)
         let truncated = rules.count > limit
-        var lines = ["\n<CUSTOM_VOCABULARY>"]
+        var lines = [
+            "\n<CUSTOM_VOCABULARY note=\"spelling reference: when the speaker said the left-hand "
+            + "term, write the right-hand form; apply only to words actually spoken\">"
+        ]
         for rule in kept {
             lines.append("\(rule.trigger) -> \(rule.replacement)")
         }
@@ -78,6 +111,7 @@ final class EnhancementService: ObservableObject {
         selectedText: String?,
         clipboardText: String?,
         dictionaryRules: [MockDictRule],
+        language: String? = nil,
         retryOnTimeout: Bool = false
     ) async throws -> EnhancementResult {
         do {
@@ -91,7 +125,8 @@ final class EnhancementService: ObservableObject {
             prompt: prompt,
             selectedText: selectedText,
             clipboardText: clipboardText,
-            dictionaryRules: dictionaryRules
+            dictionaryRules: dictionaryRules,
+            language: language
         )
         let user = Self.buildUserMessage(rawText: rawText)
         lastSystemMessageSent = system

@@ -19,7 +19,7 @@ import Testing
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: nil, clipboardText: "copied text", dictionaryRules: [])
         #expect(sys.contains("Be concise."))
-        #expect(sys.contains("<CLIPBOARD_CONTEXT>"))
+        #expect(sys.contains("<CLIPBOARD_CONTEXT note="))
         #expect(sys.contains("copied text"))
         #expect(sys.contains("</CLIPBOARD_CONTEXT>"))
     }
@@ -33,7 +33,7 @@ import Testing
     @Test func appends_selected_text_block_when_present() {
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: "highlight", clipboardText: nil, dictionaryRules: [])
-        #expect(sys.contains("<CURRENTLY_SELECTED_TEXT>"))
+        #expect(sys.contains("<CURRENTLY_SELECTED_TEXT note="))
         #expect(sys.contains("highlight"))
         #expect(sys.contains("</CURRENTLY_SELECTED_TEXT>"))
     }
@@ -45,7 +45,7 @@ import Testing
         ]
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: rules)
-        #expect(sys.contains("<CUSTOM_VOCABULARY>"))
+        #expect(sys.contains("<CUSTOM_VOCABULARY note="))
         #expect(sys.contains("claude code -> Claude Code"))
         #expect(sys.contains("i c e -> ICE"))
         #expect(sys.contains("</CUSTOM_VOCABULARY>"))
@@ -64,10 +64,47 @@ import Testing
         let rules = [MockDictRule(trigger: "a", replacement: "A")]
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: "S", clipboardText: "C", dictionaryRules: rules)
-        let selIdx = try #require(sys.range(of: "<CURRENTLY_SELECTED_TEXT>")).lowerBound
-        let clipIdx = try #require(sys.range(of: "<CLIPBOARD_CONTEXT>")).lowerBound
-        let vocabIdx = try #require(sys.range(of: "<CUSTOM_VOCABULARY>")).lowerBound
+        let selIdx = try #require(sys.range(of: "<CURRENTLY_SELECTED_TEXT ")).lowerBound
+        let clipIdx = try #require(sys.range(of: "<CLIPBOARD_CONTEXT ")).lowerBound
+        let vocabIdx = try #require(sys.range(of: "<CUSTOM_VOCABULARY ")).lowerBound
         #expect(selIdx < clipIdx)
         #expect(clipIdx < vocabIdx)
+    }
+
+    @Test func appends_polish_language_lock_when_language_is_pl() {
+        let sys = EnhancementService.buildSystemMessage(
+            prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: [], language: "pl")
+        #expect(sys.contains("Be concise."))
+        #expect(sys.contains("LANGUAGE:"))
+        #expect(sys.contains("Polish"))
+        #expect(sys.contains("MUST be in Polish"))
+    }
+
+    @Test func appends_english_language_lock_when_language_is_en() {
+        let sys = EnhancementService.buildSystemMessage(
+            prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: [], language: "en")
+        #expect(sys.contains("LANGUAGE:"))
+        #expect(sys.contains("MUST be in English"))
+    }
+
+    @Test func no_language_lock_when_language_is_auto() {
+        let sys = EnhancementService.buildSystemMessage(
+            prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: [], language: "auto")
+        #expect(!sys.contains("LANGUAGE:"))
+    }
+
+    @Test func no_language_lock_when_language_is_nil() {
+        let sys = EnhancementService.buildSystemMessage(
+            prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: [])
+        #expect(!sys.contains("LANGUAGE:"))
+    }
+
+    @Test func language_lock_comes_after_context_blocks() throws {
+        let rules = [MockDictRule(trigger: "a", replacement: "A")]
+        let sys = EnhancementService.buildSystemMessage(
+            prompt: prompt, selectedText: "S", clipboardText: "C", dictionaryRules: rules, language: "pl")
+        let vocabIdx = try #require(sys.range(of: "<CUSTOM_VOCABULARY ")).lowerBound
+        let langIdx = try #require(sys.range(of: "LANGUAGE:")).lowerBound
+        #expect(vocabIdx < langIdx)
     }
 }
