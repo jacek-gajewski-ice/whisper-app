@@ -4,7 +4,7 @@ import OSLog
 struct TranscriberSettings {
     var whisperCliPath: String
     var modelPath: String
-    var language: String   // "auto" maps to no -l flag
+    var language: String   // ISO code, or "auto" for whisper's auto-detect
 
     static func fromDefaults() -> TranscriberSettings {
         TranscriberSettings(
@@ -58,9 +58,9 @@ final class Transcriber {
             "-otxt", "-of", outPrefix,
             "-f", wav.path
         ]
-        if settings.language != "auto" {
-            args.insert(contentsOf: ["-l", settings.language], at: 0)
-        }
+        // Always pass -l: whisper-cli defaults to "en", which force-translates
+        // non-English speech instead of detecting it. "auto" is its detect keyword.
+        args.insert(contentsOf: ["-l", settings.language], at: 0)
         log.info("invoking whisper-cli \(args.joined(separator: " "))")
 
         let result = try await run(executable: settings.whisperCliPath, arguments: args)
