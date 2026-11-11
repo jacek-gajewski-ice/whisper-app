@@ -2,8 +2,6 @@ import SwiftUI
 
 /// Primary gradient button — `.btn-primary` in the mockup.
 struct BrandButtonStyle: ButtonStyle {
-    var icon: String? = nil
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold))
@@ -68,12 +66,10 @@ struct IconButton: View {
 /// Toggle styled to match the gradient violet pill switch in the mockup.
 struct DSToggle: View {
     @Binding var isOn: Bool
-    var action: (() -> Void)? = nil
 
     var body: some View {
         Button {
             isOn.toggle()
-            action?()
         } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
                 Capsule()

@@ -91,22 +91,7 @@ struct HistoryPanel: View {
     }
 
     private var filteredGroups: [HistoryGroupReal] {
-        let kept = history.filtered(query: query, chip: filter)
-        let calendar = Calendar.current
-        let monthDay = DateFormatter()
-        monthDay.dateFormat = "MMM d"
-
-        var order: [String] = []
-        var buckets: [String: [HistoryRecord]] = [:]
-        for r in kept {
-            let name: String
-            if calendar.isDateInToday(r.timestamp) { name = "Today" }
-            else if calendar.isDateInYesterday(r.timestamp) { name = "Yesterday" }
-            else { name = monthDay.string(from: r.timestamp) }
-            if buckets[name] == nil { buckets[name] = []; order.append(name) }
-            buckets[name]?.append(r)
-        }
-        return order.map { HistoryGroupReal(name: $0, records: buckets[$0] ?? []) }
+        HistoryStore.grouped(history.filtered(query: query, chip: filter))
     }
 
     private var emptyState: some View {

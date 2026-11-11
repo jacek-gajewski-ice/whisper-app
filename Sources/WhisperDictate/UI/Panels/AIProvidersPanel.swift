@@ -118,13 +118,14 @@ struct AIProvidersPanel: View {
             Text("Command template").dsSmallCaps()
             ForEach(cliArgs.indices, id: \.self) { idx in
                 HStack {
+                    // A removed row's binding can still be read or written once after the removal.
                     TextField("arg \(idx + 1)", text: Binding(
-                        get: { cliArgs[idx] },
-                        set: { cliArgs[idx] = $0 }
+                        get: { cliArgs.indices.contains(idx) ? cliArgs[idx] : "" },
+                        set: { if cliArgs.indices.contains(idx) { cliArgs[idx] = $0 } }
                     ))
                     .textFieldStyle(.roundedBorder)
                     Button {
-                        cliArgs.remove(at: idx)
+                        if cliArgs.indices.contains(idx) { cliArgs.remove(at: idx) }
                     } label: { Image(systemName: "minus.circle") }
                     .buttonStyle(.plain)
                 }
@@ -157,7 +158,7 @@ struct AIProvidersPanel: View {
     private var modelPicker: some View {
         let models: [String] = {
             switch displayedProvider {
-            case .anthropic, .openAI: return displayedProvider.hardcodedModels
+            case .anthropic, .openAI: return displayedProvider.modelChoices(including: modelText)
             case .ollama: return ollamaModels
             case .openRouter, .claudeCodeCLI: return []
             }
@@ -175,7 +176,7 @@ struct AIProvidersPanel: View {
         } else if displayedProvider == .openRouter {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Model (free-text)").dsSmallCaps()
-                TextField("openai/gpt-oss-120b", text: $modelText)
+                TextField(EnhancementProviderKind.openRouter.defaultModel, text: $modelText)
                     .textFieldStyle(.roundedBorder)
             }
         }
@@ -258,36 +259,48 @@ struct AIProvidersPanel: View {
 
     private func verifyAndSaveCloud() async {
         verifyStatus = .verifying
+        let kind = displayedProvider
+        let typedKey = apiKey
         do {
-            if !apiKey.isEmpty {
-                try KeychainStore.saveAPIKey(apiKey, for: displayedProvider)
+            let v = try await Self.verifyThenSave(
+                typedKey: typedKey,
+                makeProvider: { kind.makeProvider(apiKey: $0) },
+                save: { try KeychainStore.saveAPIKey($0, for: kind) })
+            // The user may have switched to another provider while the request ran.
+            guard kind == displayedProvider else { return }
+            if v.isValid && !typedKey.isEmpty {
                 apiKey = ""
                 apiKeyExisting = true
             }
-            guard let key = KeychainStore.loadAPIKey(for: displayedProvider), !key.isEmpty else {
-                verifyStatus = .invalid
-                verifyMessage = "No key saved"
-                return
-            }
-            let provider: EnhancementProvider = {
-                switch displayedProvider {
-                case .anthropic:  return AnthropicClient(apiKey: key)
-                case .openAI:     return OpenAIChatClient.openAI(apiKey: key)
-                case .openRouter: return OpenAIChatClient.openRouter(apiKey: key)
-                default:          return AnthropicClient(apiKey: key) // unreachable
-                }
-            }()
-            let v = await provider.verify()
             verifyStatus = v.isValid ? .valid : .invalid
-            verifyMessage = v.message ?? (v.isValid ? "Connected" : "Verification failed")
             if v.isValid {
-                Defaults.setEnhancementProvider(displayedProvider)
-                providerRaw = displayedProvider.rawValue
+                verifyMessage = v.message ?? (kind == Defaults.enhancementProvider
+                    ? "Connected" : "Connected · press Set as default to use it")
+            } else {
+                verifyMessage = v.message ?? "Verification failed"
             }
         } catch {
+            guard kind == displayedProvider else { return }
             verifyStatus = .invalid
             verifyMessage = error.localizedDescription
         }
+    }
+
+    /// Verifies a typed key before saving it, so a bad key never replaces a saved one.
+    /// An empty `typedKey` re-verifies the saved key (`makeProvider(nil)` reads the Keychain).
+    static func verifyThenSave(
+        typedKey: String,
+        makeProvider: (String?) -> EnhancementProvider?,
+        save: (String) throws -> Void
+    ) async throws -> (isValid: Bool, message: String?) {
+        guard let provider = makeProvider(typedKey.isEmpty ? nil : typedKey) else {
+            return (false, "No key saved")
+        }
+        let v = await provider.verify()
+        if v.isValid && !typedKey.isEmpty {
+            try save(typedKey)
+        }
+        return v
     }
 
     private func testOllama() async {

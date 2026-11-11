@@ -2,19 +2,19 @@ import SwiftUI
 
 @MainActor
 final class DictionaryStore: ObservableObject {
-    @Published var rules: [MockDictRule] = []
+    @Published var rules: [DictionaryRule] = []
 
-    init() { rules = Defaults.loadDictionaryRules() ?? MockData.defaultDictionary }
+    init() { rules = Defaults.loadDictionaryRules() ?? DictionaryRule.seedRules }
 
     func add(trigger: String, replacement: String) {
         let t = trigger.trimmingCharacters(in: .whitespaces)
         let r = replacement.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty, !r.isEmpty else { return }
-        rules.insert(MockDictRule(trigger: t, replacement: r), at: 0)
+        rules.insert(DictionaryRule(trigger: t, replacement: r), at: 0)
         persist()
     }
 
-    func remove(_ rule: MockDictRule) {
+    func remove(_ rule: DictionaryRule) {
         rules.removeAll { $0.id == rule.id }
         persist()
     }
@@ -59,9 +59,6 @@ struct DictionaryPanel: View {
                     .font(.system(size: 13))
                     .foregroundStyle(Color.dsText3)
                 Spacer()
-                Text("Import…")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.dsText2)
             }
             .padding(.horizontal, 16)
             .padding(.top, 14)
@@ -77,7 +74,7 @@ struct DictionaryPanel: View {
 
     @State private var hoverRule: UUID?
 
-    private func ruleRow(_ rule: MockDictRule) -> some View {
+    private func ruleRow(_ rule: DictionaryRule) -> some View {
         HStack(spacing: 10) {
             Text(rule.trigger)
                 .font(.system(size: 12, design: .monospaced))
@@ -99,7 +96,6 @@ struct DictionaryPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 4) {
-                IconButton(symbol: "pencil") { }
                 IconButton(symbol: "trash", danger: true) { store.remove(rule) }
             }
             .opacity(hoverRule == rule.id ? 1 : 0)

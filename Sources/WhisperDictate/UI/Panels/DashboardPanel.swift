@@ -7,7 +7,9 @@ struct DashboardPanel: View {
     @EnvironmentObject var shortcuts: ShortcutBindings
 
     private var stats: WeeklyStats { StatsService.weekly(records: history.records) }
-    private var sparkBuckets: [Double] { StatsService.dailyBuckets(records: history.records) }
+    private func spark(_ metric: StatsService.DailyMetric) -> [Double] {
+        StatsService.dailyBuckets(records: history.records, metric: metric)
+    }
     private var hasData: Bool { !history.records.isEmpty }
     private var pttSymbol: String {
         let keys = shortcuts.pushToTalk.displayKeys
@@ -23,22 +25,22 @@ struct DashboardPanel: View {
                          value: hasData ? "\(stats.sessions)" : "—",
                          delta: deltaText(stats.deltaSessions, "this week"),
                          deltaPositive: stats.deltaSessions >= 0,
-                         spark: sparkBuckets)
+                         spark: spark(.sessions))
                 StatTile(label: "Words Dictated",
                          value: hasData ? formattedInt(stats.words) : "—",
                          delta: deltaText(stats.deltaWords, "this week"),
                          deltaPositive: stats.deltaWords >= 0,
-                         spark: sparkBuckets)
+                         spark: spark(.words))
                 StatTile(label: "Words per Minute",
                          value: hasData && stats.wpm > 0 ? String(format: "%.1f", stats.wpm) : "—",
-                         delta: stats.deltaWPM == 0 ? "—" : String(format: "%+.1f", stats.deltaWPM),
+                         delta: Self.wpmDeltaText(stats.deltaWPM),
                          deltaPositive: stats.deltaWPM >= 0,
-                         spark: sparkBuckets)
+                         spark: spark(.wpm))
                 StatTile(label: "Keystrokes Saved",
                          value: hasData ? formattedInt(stats.keystrokesSaved) : "—",
                          delta: deltaText(stats.deltaKeystrokes, "this week"),
                          deltaPositive: stats.deltaKeystrokes >= 0,
-                         spark: sparkBuckets)
+                         spark: spark(.keystrokes))
             }
             .padding(.top, 4)
 
@@ -133,6 +135,12 @@ struct DashboardPanel: View {
 
     private func deltaText(_ delta: Int, _ suffix: String) -> String {
         delta == 0 ? "—" : "\(delta > 0 ? "+" : "")\(delta) \(suffix)"
+    }
+
+    /// A delta that formats as "+0.0"/"-0.0" reads as zero, so it is shown as no delta.
+    static func wpmDeltaText(_ delta: Double) -> String {
+        let text = String(format: "%+.1f", delta)
+        return text == "+0.0" || text == "-0.0" ? "—" : text
     }
 }
 
@@ -243,7 +251,7 @@ private struct StatTile: View {
     let spark: [Double]
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(label)
                     .font(.system(size: 10, weight: .medium))
@@ -263,17 +271,17 @@ private struct StatTile: View {
                     Text(delta)
                         .font(.system(size: 11, weight: .medium))
                 }
-                .foregroundStyle(deltaPositive ? Color.dsEmerald : Color.dsRose)
+                .foregroundStyle(delta == "—" ? Color.dsText3 : deltaPositive ? Color.dsEmerald : Color.dsRose)
             }
-            .padding(14)
+            .padding([.horizontal, .top], 14)
+            .padding(.bottom, 8)
 
             Sparkline(data: spark)
                 .frame(height: 28)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .panelStyle(radius: 10)
     }
 }

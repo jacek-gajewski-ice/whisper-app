@@ -38,7 +38,6 @@ final class DictationController: ObservableObject {
     @Published private(set) var state: State = .idle
     @Published private(set) var lastTranscript: String = ""
     @Published private(set) var lastRawTranscript: String = ""
-    @Published private(set) var audioLevel: Float = 0
 
     private let recorder = AudioRecorder()
     private let transcriber = Transcriber()
@@ -48,16 +47,17 @@ final class DictationController: ObservableObject {
     private var floatingHUD: FloatingHUDWindowController?
     private let log = Log.category("Controller")
     let history = HistoryStore()
-    private var recordingStart: Date?
+    let audioLevel = AudioLevel()
+    // Not @Published: always set before `state` flips to `.recording`, whose publish re-renders readers.
+    private(set) var recordingStart: Date?
     private var levelTimer: DispatchSourceTimer?
 
-    /// Owned externally and injected by `WhisperDictateApp`. Optional so
-    /// existing call sites that construct a controller without enhancement
-    /// keep compiling.
-    var enhancementService: EnhancementService?
-    var promptStore: PromptStore?
+    let enhancementService = EnhancementService()
+    let promptStore = PromptStore()
 
     private var enhancementTask: Task<Void, Never>?
+    // Set only while whisper-cli runs; cleared before enhancement starts, so cancel() can tell the phases apart.
+    private var transcriptionTask: Task<Void, Never>?
 
     private var recordingURL: URL {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -163,17 +163,22 @@ final class DictationController: ObservableObject {
         let started = recordingStart
         recordingStart = nil
         let stopped = Date()
-        Task { [weak self] in
+        transcriptionTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let raw = try await self.transcriber.transcribe(wav: url, settings: .fromDefaults())
                 await MainActor.run {
+                    // cancel() already reset state and cleared the handle; a newer recording may own them now.
+                    guard !Task.isCancelled else { return }
+                    self.transcriptionTask = nil
                     self.lastRawTranscript = raw
                     self.log.info("transcribed (\(raw.count) chars)")
                     self.runEnhancementOrPaste(raw: raw, start: started, stop: stopped)
                 }
             } catch {
                 await MainActor.run {
+                    guard !Task.isCancelled else { return }
+                    self.transcriptionTask = nil
                     self.log.error("transcribe failed: \(error.localizedDescription, privacy: .public)")
                     self.state = .error(error.localizedDescription)
                     self.notify(title: "Transcription failed", body: error.localizedDescription)
@@ -193,15 +198,14 @@ final class DictationController: ObservableObject {
         }
         guard
             UserDefaults.standard.bool(forKey: Defaults.enhanceTranscriptionKey),
-            let service = enhancementService,
-            let prompt = promptStore?.activePrompt
+            let prompt = promptStore.activePrompt
         else {
             finishWithRaw(raw: raw, start: start, stop: stop)
             return
         }
 
         let kind = Defaults.enhancementProvider
-        guard let provider = makeProvider(for: kind) else {
+        guard let provider = kind.makeProvider() else {
             self.notify(title: "Enhancement skipped",
                         body: "\(kind.displayName) is not configured. Pasting raw transcript.")
             finishWithRaw(raw: raw, start: start, stop: stop)
@@ -218,7 +222,7 @@ final class DictationController: ObservableObject {
         enhancementTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await service.enhance(
+                let result = try await self.enhancementService.enhance(
                     rawText: raw,
                     prompt: prompt,
                     provider: provider,
@@ -279,16 +283,24 @@ final class DictationController: ObservableObject {
     /// prompt — not the prompt that was active during the original
     /// transcription. Updates the most recent history row in place.
     func reEnhanceLast() {
+        // Only from rest: otherwise it races the recorder or an in-flight enhancement.
+        switch state {
+        case .idle, .error:
+            break
+        case .recording, .transcribing:
+            log.info("re-enhance ignored in state \(self.state.description, privacy: .public)")
+            return
+        }
         guard !lastRawTranscript.isEmpty else {
             log.info("re-enhance: nothing to re-enhance")
             return
         }
-        guard let service = enhancementService, let prompt = promptStore?.activePrompt else {
-            log.info("re-enhance: no service/prompt configured")
+        guard let prompt = promptStore.activePrompt else {
+            log.info("re-enhance: no active prompt")
             return
         }
         let kind = Defaults.enhancementProvider
-        guard let provider = makeProvider(for: kind) else {
+        guard let provider = kind.makeProvider() else {
             notify(title: "Enhancement skipped",
                    body: "\(kind.displayName) is not configured.")
             return
@@ -296,16 +308,11 @@ final class DictationController: ObservableObject {
         let model = Defaults.enhancementModel(for: kind)
         let raw = lastRawTranscript
 
-        // If a previous enhancement is still running, cancel it first.
-        // The orchestrator maps cancellation to .cancelled, the in-flight
-        // task's catch arm pastes the raw transcript and exits cleanly.
-        enhancementTask?.cancel()
-
         state = .transcribing
         enhancementTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await service.enhance(
+                let result = try await self.enhancementService.enhance(
                     rawText: raw,
                     prompt: prompt,
                     provider: provider,
@@ -358,28 +365,10 @@ final class DictationController: ObservableObject {
         }
     }
 
-    private func makeProvider(for kind: EnhancementProviderKind) -> EnhancementProvider? {
-        let timeout = Defaults.enhancementTimeout(for: kind)
-        switch kind {
-        case .anthropic:
-            guard let key = KeychainStore.loadAPIKey(for: .anthropic), !key.isEmpty else { return nil }
-            return AnthropicClient(apiKey: key, timeoutSeconds: timeout)
-        case .openAI:
-            guard let key = KeychainStore.loadAPIKey(for: .openAI), !key.isEmpty else { return nil }
-            return OpenAIChatClient.openAI(apiKey: key, timeoutSeconds: timeout)
-        case .openRouter:
-            guard let key = KeychainStore.loadAPIKey(for: .openRouter), !key.isEmpty else { return nil }
-            return OpenAIChatClient.openRouter(apiKey: key, timeoutSeconds: timeout)
-        case .ollama:
-            guard let url = URL(string: Defaults.enhancementOllamaBaseURL) else { return nil }
-            return OllamaClient(baseURL: url, timeoutSeconds: timeout)
-        case .claudeCodeCLI:
-            return ClaudeCodeCLIClient(args: Defaults.enhancementClaudeCodeCLIArgs, timeoutSeconds: timeout)
-        }
-    }
-
-    /// Hard-cancel an in-flight recording without producing a transcript or history row.
-    /// Bound to Esc by `ShortcutManager`.
+    /// Bound to Esc by `ShortcutManager`. While recording, discards the recording;
+    /// while whisper-cli runs, kills it. Both return to idle with no paste and no
+    /// history row. While an enhancement runs (after dictation or re-enhance), cancels
+    /// it — after dictation the raw transcript is then pasted.
     func cancel() {
         if case .recording = state {
             stopLevelMetering()
@@ -388,6 +377,14 @@ final class DictationController: ObservableObject {
             recordingStart = nil
             state = .idle
             log.info("recording cancelled")
+            playSound(named: "Funk")
+            return
+        }
+        if case .transcribing = state, let task = transcriptionTask {
+            task.cancel()
+            transcriptionTask = nil
+            state = .idle
+            log.info("transcription cancelled")
             playSound(named: "Funk")
             return
         }
@@ -433,7 +430,7 @@ final class DictationController: ObservableObject {
             paster.pasteText(text) { [weak self] err in
                 guard let self else { return }
                 if let err {
-                    self.log.error("paste failed: \(err.localizedDescription)")
+                    self.log.error("paste failed: \(err.localizedDescription, privacy: .public)")
                     self.notify(title: "Clipboard updated",
                                 body: "Paste manually (⌘V). Reason: \(err.localizedDescription)")
                 }
@@ -456,21 +453,19 @@ final class DictationController: ObservableObject {
     /// Replaces deprecated NSUserNotification: log + Basso beep is enough
     /// signal without pulling in UserNotifications auth-prompt plumbing.
     private func notify(title: String, body: String) {
-        log.error("\(title): \(body)")
+        log.error("\(title, privacy: .public): \(body, privacy: .public)")
         NSSound(named: "Basso")?.play()
     }
 
     /// 30 Hz polling of the recorder's averagePower with EMA smoothing.
-    /// The smoothed value is published on the main actor for the HUD bars.
+    /// The smoothed value lives in `audioLevel`, observed only by the HUD bars.
     private func startLevelMetering() {
         levelTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now(), repeating: .milliseconds(33))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            let raw = self.recorder.currentPower()
-            let alpha: Float = 0.3
-            self.audioLevel = self.audioLevel + alpha * (raw - self.audioLevel)
+            self.audioLevel.update(raw: self.recorder.currentPower())
         }
         levelTimer = timer
         timer.resume()
@@ -479,6 +474,6 @@ final class DictationController: ObservableObject {
     private func stopLevelMetering() {
         levelTimer?.cancel()
         levelTimer = nil
-        audioLevel = 0
+        audioLevel.reset()
     }
 }

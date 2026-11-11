@@ -8,6 +8,8 @@ APP_NAME="WhisperDictate"
 APP_DIR="${APP_NAME}.app"
 BUNDLE_ID="com.gajewskij.WhisperDictate"
 
+source scripts/clt-sdk.sh
+
 echo "==> swift build -c release"
 swift build -c release
 
@@ -40,6 +42,7 @@ printf 'APPL????' > "${APP_DIR}/Contents/PkgInfo"
 #   Contents/Resources/whisper/bin/whisper-cli
 #   Contents/Resources/whisper/bin/libggml-{metal,blas,cpu-*}.so   ← next to whisper-cli
 #   Contents/Resources/whisper/lib/{libwhisper.1,libggml.0,libggml-base.0}.dylib
+#                                  + whatever Homebrew dylibs those link (libomp)
 #
 # Both whisper-cli and libggml carry an LC_RPATH of `@loader_path/../lib`,
 # so any dylib referenced as @rpath/<name>.dylib resolves to whisper/lib/.
@@ -69,22 +72,43 @@ else
         chmod u+w "${WHISPER_DIR}/bin/"*.so
     fi
 
-    # Rewrite Homebrew-absolute references in whisper-cli to @rpath/<dylib>.
-    install_name_tool \
-        -change "${GGML_LIB_DIR}/libggml.0.dylib"      "@rpath/libggml.0.dylib" \
-        -change "${GGML_LIB_DIR}/libggml-base.0.dylib" "@rpath/libggml-base.0.dylib" \
-        "${WHISPER_DIR}/bin/whisper-cli"
+    bundled_binaries() {
+        find "${WHISPER_DIR}" -type f \( -name "*.dylib" -o -name "*.so" -o -name "whisper-cli" \)
+    }
 
-    # libwhisper: rewrite its own install name + the same Homebrew references.
-    install_name_tool -id "@rpath/libwhisper.1.dylib"  "${WHISPER_DIR}/lib/libwhisper.1.dylib"
-    install_name_tool \
-        -change "${GGML_LIB_DIR}/libggml.0.dylib"      "@rpath/libggml.0.dylib" \
-        -change "${GGML_LIB_DIR}/libggml-base.0.dylib" "@rpath/libggml-base.0.dylib" \
-        "${WHISPER_DIR}/lib/libwhisper.1.dylib"
+    for lib in "${WHISPER_DIR}/lib/"*.dylib; do
+        install_name_tool -id "@rpath/$(basename "${lib}")" "${lib}"
+    done
 
-    # libggml + libggml-base install names. Their cross-deps already use @rpath.
-    install_name_tool -id "@rpath/libggml.0.dylib"      "${WHISPER_DIR}/lib/libggml.0.dylib"
-    install_name_tool -id "@rpath/libggml-base.0.dylib" "${WHISPER_DIR}/lib/libggml-base.0.dylib"
+    # Homebrew links its libraries by absolute path, and which ones (libomp
+    # is a recent addition) changes between releases. Rather than name them,
+    # pull every /opt/homebrew dependency into lib/ and repoint the reference
+    # at @rpath. Repeat until a pass copies nothing new, so dependencies of
+    # the copied libraries are covered too.
+    copied=1
+    while [[ "${copied}" -eq 1 ]]; do
+        copied=0
+        while IFS= read -r f; do
+            while IFS= read -r dep; do
+                name="$(basename "${dep}")"
+                if [[ ! -f "${WHISPER_DIR}/lib/${name}" ]]; then
+                    cp -L "${dep}" "${WHISPER_DIR}/lib/${name}"
+                    chmod u+w "${WHISPER_DIR}/lib/${name}"
+                    install_name_tool -id "@rpath/${name}" "${WHISPER_DIR}/lib/${name}"
+                    copied=1
+                fi
+                install_name_tool -change "${dep}" "@rpath/${name}" "$f"
+            done < <(otool -L "$f" | awk 'NR > 1 && $1 ~ /^\/opt\/homebrew\// { print $1 }')
+        done < <(bundled_binaries)
+    done
+
+    # A reference left behind loads fine here and fails on any Mac without
+    # Homebrew, so it has to stop the build rather than ship.
+    if leftovers="$(bundled_binaries | xargs otool -L | grep '/opt/homebrew')"; then
+        echo "error: bundled whisper runtime still references Homebrew:" >&2
+        echo "${leftovers}" >&2
+        exit 1
+    fi
 
     LIB_COUNT=$(ls "${WHISPER_DIR}/lib/"*.dylib 2>/dev/null | wc -l | tr -d ' ')
     SO_COUNT=$(ls "${WHISPER_DIR}/bin/"*.so 2>/dev/null | wc -l | tr -d ' ')

@@ -41,15 +41,18 @@ struct OpenAIChatClient: EnhancementProvider {
         for (k, v) in extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
         req.timeoutInterval = TimeInterval(timeoutSeconds)
 
-        let temperature: Double = model.lowercased().hasPrefix("gpt-5") ? 1.0 : 0.3
-        let body: [String: Any] = [
+        let lowered = model.lowercased()
+        var body: [String: Any] = [
             "model": model,
             "messages": [
                 ["role": "system", "content": systemMessage],
                 ["role": "user",   "content": userMessage],
             ],
-            "temperature": temperature
         ]
+        // GPT-6 at its default reasoning effort rejects sampling parameters.
+        if !lowered.hasPrefix("gpt-6") {
+            body["temperature"] = lowered.hasPrefix("gpt-5") ? 1.0 : 0.3
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await ProviderHTTP.send(req, session: session)
@@ -70,7 +73,7 @@ struct OpenAIChatClient: EnhancementProvider {
         do {
             _ = try await enhance(
                 systemMessage: "ping", userMessage: "ping",
-                model: baseURL.host == "api.openai.com" ? "gpt-4.1-mini" : "openai/gpt-oss-120b"
+                model: (baseURL.host == "api.openai.com" ? EnhancementProviderKind.openAI : .openRouter).defaultModel
             )
             return (true, nil)
         } catch {

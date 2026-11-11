@@ -21,11 +21,8 @@ struct WhisperDictateApp: App {
     @StateObject private var controller = DictationController()
     @StateObject private var deviceCatalog = AudioDeviceCatalog()
     @StateObject private var shortcutBindings = ShortcutBindings()
-    @StateObject private var promptStore = PromptStore()
-    @StateObject private var enhancementService = EnhancementService()
     @StateObject private var router = Router()
-
-    @State private var enhancementWired = false
+    @StateObject private var modelDownloader = ModelDownloader()
 
     var body: some Scene {
         // Primary window: redesigned dashboard with sidebar + per-page detail.
@@ -36,44 +33,28 @@ struct WhisperDictateApp: App {
                 .environmentObject(controller.history)
                 .environmentObject(deviceCatalog)
                 .environmentObject(shortcutBindings)
-                .environmentObject(promptStore)
-                .environmentObject(enhancementService)
+                .environmentObject(controller.promptStore)
+                .environmentObject(controller.enhancementService)
                 .environmentObject(router)
+                .environmentObject(modelDownloader)
                 .frame(minWidth: 960, minHeight: 640)
-                .onAppear {
-                    if !enhancementWired {
-                        controller.enhancementService = enhancementService
-                        controller.promptStore = promptStore
-                        enhancementWired = true
-                    }
-                }
         }
         .defaultSize(width: 1080, height: 720)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appSettings) {
+                SettingsButton(router: router)
+            }
         }
 
-        // Menu bar agent: status + manual start/stop. The window can be opened
-        // from the menu, ⌘,, or the Dock icon.
+        // Menu bar agent: status + manual start/stop. The dashboard window is
+        // reopened from this menu (there is no Dock icon); "Settings…" opens it on the Settings page.
         MenuBarExtra {
-            MenuBarView(controller: controller)
+            MenuBarView(controller: controller, router: router)
                 .environmentObject(shortcutBindings)
-                .onAppear {
-                    if !enhancementWired {
-                        controller.enhancementService = enhancementService
-                        controller.promptStore = promptStore
-                        enhancementWired = true
-                    }
-                }
         } label: {
             Image(systemName: controller.state.menuBarSymbol)
         }
         .menuBarExtraStyle(.menu)
-
-        // ⌘, opens this scene; the in-window Settings panel is the canonical surface.
-        Settings {
-            SettingsView()
-                .environmentObject(shortcutBindings)
-        }
     }
 }

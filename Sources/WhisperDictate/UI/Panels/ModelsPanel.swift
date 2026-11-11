@@ -4,7 +4,7 @@ import AppKit
 struct ModelsPanel: View {
     @AppStorage(Defaults.modelPathKey) private var modelPath: String = Defaults.defaultModelPath
     @State private var models: [InstalledModel] = ModelRegistry.installed()
-    @StateObject private var downloader = ModelDownloader()
+    @EnvironmentObject private var downloader: ModelDownloader
 
     private var resolvedPath: String { (modelPath as NSString).expandingTildeInPath }
     private var activeModelName: String {
@@ -78,10 +78,8 @@ struct ModelsPanel: View {
 
             footerHint
         }
-        .onAppear {
-            downloader.onComplete = {
-                models = ModelRegistry.installed()
-            }
+        .onChange(of: downloader.completedCount) {
+            models = ModelRegistry.installed()
         }
     }
 
@@ -219,6 +217,9 @@ private struct ModelCard: View {
                     if let meta = model.metadata {
                         TagPill(tag: meta.tag)
                     }
+                    if model.isIncomplete {
+                        IncompletePill()
+                    }
                     Text(model.sizeDisplay)
                         .font(.system(size: 11))
                         .monospacedDigit()
@@ -228,6 +229,11 @@ private struct ModelCard: View {
                         .foregroundStyle(Color.dsText3)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                }
+                if model.isIncomplete {
+                    Text("Delete the file and press Refresh to download it again.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.dsText3)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -242,7 +248,7 @@ private struct ModelCard: View {
                 Spacer()
                 if isActive {
                     ActivePill()
-                } else {
+                } else if !model.isIncomplete {
                     Button("Switch") { onSwitch() }
                         .buttonStyle(.darkBordered)
                 }
@@ -358,6 +364,20 @@ private struct TagPill: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background((tag == .englishOnly ? Color.dsCyan : Color.dsViolet).opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+    }
+}
+
+private struct IncompletePill: View {
+    var body: some View {
+        Text("Incomplete download")
+            .font(.system(size: 9, weight: .semibold))
+            .tracking(0.8)
+            .textCase(.uppercase)
+            .foregroundStyle(Color.dsAmber)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.dsAmber.opacity(0.12))
             .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
     }
 }

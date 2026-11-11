@@ -7,9 +7,6 @@ enum DSFont {
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .default)
     }
-    static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight, design: .monospaced)
-    }
 
     /// 10 pt uppercase letter-spaced label (matches `.label` and `.field-label`).
     static let smallCaps = Font.system(size: 10, weight: .medium, design: .default)
@@ -21,10 +18,5 @@ extension Text {
             .tracking(1.0)
             .textCase(.uppercase)
             .foregroundStyle(color)
-    }
-
-    /// `tab-num` from the mockup — tabular numerals for stable column widths.
-    func dsTabularNumerals() -> Text {
-        self.monospacedDigit()
     }
 }

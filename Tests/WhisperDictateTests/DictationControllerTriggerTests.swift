@@ -28,7 +28,7 @@ import Foundation
 
     @Test func audio_level_starts_at_zero() {
         let controller = DictationController()
-        #expect(controller.audioLevel == 0)
+        #expect(controller.audioLevel.value == 0)
     }
 
     @Test func cancel_from_idle_is_a_no_op() {
@@ -50,5 +50,11 @@ import Foundation
         } else {
             Issue.record("repasteLast from idle changed state to \(controller.state.description)")
         }
+    }
+
+    // Enhancement must be ready without any view having appeared (menu-bar agent, dashboard closed at launch).
+    @Test func fresh_controller_has_an_active_prompt() {
+        let controller = DictationController()
+        #expect(controller.promptStore.activePrompt != nil)
     }
 }

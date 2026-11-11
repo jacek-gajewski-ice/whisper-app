@@ -5,7 +5,6 @@ import SwiftUI
 struct SidebarRecordingHUD: View {
     @ObservedObject var controller: DictationController
     @EnvironmentObject private var shortcuts: ShortcutBindings
-    @State private var recordingStartedAt: Date?
 
     var body: some View {
         Button(action: { controller.toggle() }) {
@@ -16,7 +15,7 @@ struct SidebarRecordingHUD: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color.dsText2)
                         .lineLimit(1)
-                    Text(timeText)
+                    timeLabel
                         .font(.system(size: 10))
                         .monospacedDigit()
                         .foregroundStyle(isRecording ? Color.dsCyan : Color.dsText3)
@@ -45,13 +44,6 @@ struct SidebarRecordingHUD: View {
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
-        .onChange(of: controller.state) { _, newValue in
-            if case .recording = newValue {
-                recordingStartedAt = Date()
-            } else {
-                recordingStartedAt = nil
-            }
-        }
     }
 
     private var isRecording: Bool {
@@ -72,13 +64,17 @@ struct SidebarRecordingHUD: View {
         return keys.isEmpty ? "?" : keys.joined()
     }
 
-    private var timeText: String {
-        if isRecording, let start = recordingStartedAt {
-            return TimelineHelper.format(elapsedSince: start)
-        }
-        switch controller.state {
-        case .transcribing: return "Working"
-        default:            return "Idle"
+    @ViewBuilder
+    private var timeLabel: some View {
+        if isRecording, let start = controller.recordingStart {
+            TimelineView(.periodic(from: start, by: 1)) { context in
+                Text(TimelineHelper.format(elapsedSince: start, now: context.date))
+            }
+        } else {
+            switch controller.state {
+            case .transcribing: Text("Working")
+            default:            Text("Idle")
+            }
         }
     }
 
@@ -95,10 +91,10 @@ struct SidebarRecordingHUD: View {
     }
 }
 
-/// Recompute MM:SS once per second; uses `TimelineView` so we don't keep a Timer alive.
+/// MM:SS of `now - start`; the sidebar's one-second `TimelineView` supplies `now`.
 struct TimelineHelper {
-    static func format(elapsedSince start: Date) -> String {
-        let secs = max(0, Int(Date().timeIntervalSince(start)))
+    static func format(elapsedSince start: Date, now: Date) -> String {
+        let secs = max(0, Int(now.timeIntervalSince(start)))
         return String(format: "%02d:%02d", secs / 60, secs % 60)
     }
 }

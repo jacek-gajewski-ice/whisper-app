@@ -84,11 +84,6 @@ enum Defaults {
         UserDefaults.standard.set(seconds, forKey: enhancementTimeoutKey(for: provider))
     }
 
-    static var enhancementSelectedPromptId: UUID? {
-        guard let s = UserDefaults.standard.string(forKey: enhancementSelectedPromptIdKey) else { return nil }
-        return UUID(uuidString: s)
-    }
-
     static func setEnhancementSelectedPromptId(_ id: UUID) {
         UserDefaults.standard.set(id.uuidString, forKey: enhancementSelectedPromptIdKey)
     }
@@ -123,12 +118,12 @@ enum Defaults {
         // `--setting-sources ""` keep the run free of CLAUDE.md auto-load,
         // skill resolution, and tool dispatch — none of which we want for a
         // simple text rewrite. Default model: Haiku (cheapest against
-        // Pro/Max plan quota).
+        // Pro/Max plan quota); the alias follows the newest Haiku.
         return [
             "claude",
             "-p", "{{user}}",
             "--system-prompt", "{{system}}",
-            "--model", "claude-haiku-4-5",
+            "--model", "haiku",
             "--setting-sources", "",
             "--disable-slash-commands",
             "--tools", "",
@@ -147,6 +142,16 @@ enum Defaults {
     static let defaultModelPath = "~/.local/share/whisper/ggml-large-v3-turbo.bin"
     static let homebrewWhisperCliPath = "/opt/homebrew/bin/whisper-cli"
     static let defaultLanguage = "pl"
+    static let languageChoices: [(code: String, label: String)] = [
+        ("pl", "Polish"), ("en", "English"), ("auto", "Auto-detect")
+    ]
+
+    /// The shared choices, plus `current` when it is a code no longer offered, so a picker never shows blank.
+    static func languageChoices(including current: String) -> [(code: String, label: String)] {
+        languageChoices.contains { $0.code == current }
+            ? languageChoices
+            : languageChoices + [(current, current.uppercased())]
+    }
 
     /// Path to whisper-cli shipped inside the .app bundle (set up by build.sh).
     /// Returns nil for dev builds where bundling was skipped. ggml backends
@@ -164,9 +169,6 @@ enum Defaults {
     static var defaultWhisperCliPath: String {
         bundledWhisperCliPath ?? homebrewWhisperCliPath
     }
-
-    static let modelDownloadURL =
-        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
 
     static var modelPath: String {
         (UserDefaults.standard.string(forKey: modelPathKey) ?? defaultModelPath).expandingTildeInPath
@@ -193,12 +195,12 @@ enum Defaults {
         UserDefaults.standard.string(forKey: audioInputDeviceKey) ?? ""
     }
 
-    static func loadDictionaryRules() -> [MockDictRule]? {
+    static func loadDictionaryRules() -> [DictionaryRule]? {
         guard let data = UserDefaults.standard.data(forKey: dictionaryRulesKey) else { return nil }
-        return try? JSONDecoder().decode([MockDictRule].self, from: data)
+        return try? JSONDecoder().decode([DictionaryRule].self, from: data)
     }
 
-    static func saveDictionaryRules(_ rules: [MockDictRule]) {
+    static func saveDictionaryRules(_ rules: [DictionaryRule]) {
         guard let data = try? JSONEncoder().encode(rules) else { return }
         UserDefaults.standard.set(data, forKey: dictionaryRulesKey)
     }

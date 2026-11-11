@@ -40,8 +40,8 @@ import Testing
 
     @Test func appends_vocabulary_block_when_rules_present() {
         let rules = [
-            MockDictRule(trigger: "claude code", replacement: "Claude Code"),
-            MockDictRule(trigger: "i c e", replacement: "ICE"),
+            DictionaryRule(trigger: "claude code", replacement: "Claude Code"),
+            DictionaryRule(trigger: "i c e", replacement: "ICE"),
         ]
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: rules)
@@ -52,7 +52,7 @@ import Testing
     }
 
     @Test func truncates_vocabulary_at_100_rules() {
-        let rules = (0..<150).map { MockDictRule(trigger: "t\($0)", replacement: "r\($0)") }
+        let rules = (0..<150).map { DictionaryRule(trigger: "t\($0)", replacement: "r\($0)") }
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: rules)
         #expect(sys.contains("t99 -> r99"))
@@ -61,7 +61,7 @@ import Testing
     }
 
     @Test func orders_blocks_selected_then_clipboard_then_vocab() throws {
-        let rules = [MockDictRule(trigger: "a", replacement: "A")]
+        let rules = [DictionaryRule(trigger: "a", replacement: "A")]
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: "S", clipboardText: "C", dictionaryRules: rules)
         let selIdx = try #require(sys.range(of: "<CURRENTLY_SELECTED_TEXT ")).lowerBound
@@ -100,7 +100,7 @@ import Testing
     }
 
     @Test func language_lock_comes_after_context_blocks() throws {
-        let rules = [MockDictRule(trigger: "a", replacement: "A")]
+        let rules = [DictionaryRule(trigger: "a", replacement: "A")]
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: "S", clipboardText: "C", dictionaryRules: rules, language: "pl")
         let vocabIdx = try #require(sys.range(of: "<CUSTOM_VOCABULARY ")).lowerBound

@@ -54,9 +54,7 @@ final class PromptStore: ObservableObject {
             selectedPromptId = PredefinedPromptIds.default
         }
         if let active = selectedPromptId {
-            // Production write: callers read selectedPromptId via
-            // `Defaults.enhancementSelectedPromptId` without holding a store
-            // reference (e.g. `DictationController.makeProvider`).
+            // Production write: `loadOrPickSelection` reads it back on next launch.
             Defaults.setEnhancementSelectedPromptId(active)
             // Mirror to the injected defaults instance so tests using a
             // non-standard UserDefaults suite see the same value.

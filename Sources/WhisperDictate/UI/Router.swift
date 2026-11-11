@@ -21,8 +21,6 @@ enum Route: String, CaseIterable, Identifiable {
         }
     }
 
-    var sidebarLabel: String { title }
-
     var symbol: String {
         switch self {
         case .dashboard:   return "square.grid.2x2"

@@ -93,9 +93,9 @@ struct EnhancementPanel: View {
             }
             Spacer()
             Picker("", selection: $language) {
-                Text("Polish").tag("pl")
-                Text("English").tag("en")
-                Text("Auto-detect").tag("auto")
+                ForEach(Defaults.languageChoices(including: language), id: \.code) { choice in
+                    Text(choice.label).tag(choice.code)
+                }
             }
             .pickerStyle(.menu)
             .labelsHidden()
@@ -264,7 +264,7 @@ struct EnhancementPanel: View {
         defer { testRunning = false }
 
         let kind = Defaults.enhancementProvider
-        guard let provider = providerForTest(kind: kind) else {
+        guard let provider = kind.makeProvider() else {
             testError = "\(kind.displayName) is not configured."
             return
         }
@@ -285,26 +285,6 @@ struct EnhancementPanel: View {
             testOutput = result.enhancedText
         } catch {
             testError = error.localizedDescription
-        }
-    }
-
-    private func providerForTest(kind: EnhancementProviderKind) -> EnhancementProvider? {
-        let timeout = Defaults.enhancementTimeout(for: kind)
-        switch kind {
-        case .anthropic:
-            guard let key = KeychainStore.loadAPIKey(for: .anthropic), !key.isEmpty else { return nil }
-            return AnthropicClient(apiKey: key, timeoutSeconds: timeout)
-        case .openAI:
-            guard let key = KeychainStore.loadAPIKey(for: .openAI), !key.isEmpty else { return nil }
-            return OpenAIChatClient.openAI(apiKey: key, timeoutSeconds: timeout)
-        case .openRouter:
-            guard let key = KeychainStore.loadAPIKey(for: .openRouter), !key.isEmpty else { return nil }
-            return OpenAIChatClient.openRouter(apiKey: key, timeoutSeconds: timeout)
-        case .ollama:
-            guard let url = URL(string: Defaults.enhancementOllamaBaseURL) else { return nil }
-            return OllamaClient(baseURL: url, timeoutSeconds: timeout)
-        case .claudeCodeCLI:
-            return ClaudeCodeCLIClient(args: Defaults.enhancementClaudeCodeCLIArgs, timeoutSeconds: timeout)
         }
     }
 }

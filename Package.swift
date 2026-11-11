@@ -2,9 +2,10 @@
 import PackageDescription
 
 /// Path where Command Line Tools 26 ships swift-testing's `Testing.framework`.
-/// Required at compile time so `import Testing` resolves; runtime rpaths are
-/// supplied by `scripts/test.sh` (Package.swift's linkerSettings aren't picked
-/// up by SwiftPM's test-helper invocation, so the wrapper is mandatory).
+/// Required at compile time so `import Testing` resolves. Linker search paths,
+/// runtime rpaths and the macro plugin path are supplied by `scripts/test.sh`
+/// (linkerSettings here aren't picked up by SwiftPM's test-helper invocation),
+/// so always run tests through that wrapper.
 let cltFrameworks = "/Library/Developer/CommandLineTools/Library/Developer/Frameworks"
 
 let package = Package(

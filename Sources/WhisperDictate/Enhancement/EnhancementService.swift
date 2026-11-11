@@ -42,7 +42,7 @@ final class EnhancementService: ObservableObject {
         prompt: CustomPrompt,
         selectedText: String?,
         clipboardText: String?,
-        dictionaryRules: [MockDictRule],
+        dictionaryRules: [DictionaryRule],
         language: String? = nil
     ) -> String {
         var parts: [String] = [prompt.systemText]
@@ -83,7 +83,7 @@ final class EnhancementService: ObservableObject {
         }
     }
 
-    nonisolated private static func buildVocabularyBlock(_ rules: [MockDictRule]) -> String {
+    nonisolated private static func buildVocabularyBlock(_ rules: [DictionaryRule]) -> String {
         let limit = 100
         let kept = rules.prefix(limit)
         let truncated = rules.count > limit
@@ -110,7 +110,7 @@ final class EnhancementService: ObservableObject {
         model: String,
         selectedText: String?,
         clipboardText: String?,
-        dictionaryRules: [MockDictRule],
+        dictionaryRules: [DictionaryRule],
         language: String? = nil,
         retryOnTimeout: Bool = false
     ) async throws -> EnhancementResult {

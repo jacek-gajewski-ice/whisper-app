@@ -2,7 +2,6 @@ import Foundation
 import SwiftUI
 
 /// Group of records bucketed by day for the History panel.
-/// Replaces the `MockData.HistoryGroup` shape — same fields, real data.
 struct HistoryGroupReal: Identifiable, Hashable {
     var id: String { name }
     let name: String
@@ -44,23 +43,23 @@ final class HistoryStore: ObservableObject {
         save()
     }
 
-    func deleteAll() {
-        records.removeAll()
-        save()
-    }
-
     /// Buckets records into "Today", "Yesterday", or a `MMM d` heading.
-    func grouped(now: Date = Date(), calendar: Calendar = .current) -> [HistoryGroupReal] {
+    nonisolated static func grouped(_ records: [HistoryRecord], now: Date = Date(), calendar: Calendar = .current) -> [HistoryGroupReal] {
         let monthDay = DateFormatter()
         monthDay.dateFormat = "MMM d"
+        // Heading must name the same day the calendar bucketed the record into.
+        monthDay.calendar = calendar
+        monthDay.timeZone = calendar.timeZone
+
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: now) ?? now
 
         var order: [String] = []
         var buckets: [String: [HistoryRecord]] = [:]
         for r in records {
             let name: String
-            if calendar.isDateInToday(r.timestamp) {
+            if calendar.isDate(r.timestamp, inSameDayAs: now) {
                 name = "Today"
-            } else if calendar.isDateInYesterday(r.timestamp) {
+            } else if calendar.isDate(r.timestamp, inSameDayAs: yesterday) {
                 name = "Yesterday"
             } else {
                 name = monthDay.string(from: r.timestamp)

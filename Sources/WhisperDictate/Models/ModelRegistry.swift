@@ -1,5 +1,16 @@
 import Foundation
 
+enum ModelTag: String {
+    case englishOnly, multilingual
+
+    var label: String {
+        switch self {
+        case .englishOnly:  return "English-only"
+        case .multilingual: return "Multilingual"
+        }
+    }
+}
+
 /// Static metadata for known whisper.cpp models. Numbers are estimates so
 /// the existing UI bars stay meaningful — they're not benchmarks.
 struct ModelMetadata: Hashable {
@@ -17,6 +28,7 @@ struct InstalledModel: Identifiable, Hashable {
     let url: URL
     let sizeBytes: Int64
     let metadata: ModelMetadata?
+    let isIncomplete: Bool
 
     var filename: String { url.lastPathComponent }
     var displayName: String { metadata?.displayName ?? filename }
@@ -103,6 +115,7 @@ enum ModelRegistry {
 
         let configured = URL(fileURLWithPath: Defaults.modelPath)
         if FileManager.default.fileExists(atPath: configured.path),
+           !isVADFile(configured.lastPathComponent),
            seen.insert(configured.path).inserted {
             out.append(makeModel(url: configured))
         }
@@ -116,18 +129,37 @@ enum ModelRegistry {
         return availableModels.filter { !installedNames.contains($0.filename.lowercased()) }
     }
 
-    private static func scan(directory: URL) -> [URL] {
+    static func scan(directory: URL) -> [URL] {
         let fm = FileManager.default
         guard let contents = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey]) else {
             return []
         }
-        return contents.filter { $0.pathExtension.lowercased() == "bin" }
+        return contents.filter { $0.pathExtension.lowercased() == "bin" && !isVADFile($0.lastPathComponent) }
+    }
+
+    /// Silero voice-activity-detection weights share the models folder but are not speech-to-text models.
+    static func isVADFile(_ filename: String) -> Bool {
+        let lower = filename.lowercased()
+        return lower.hasPrefix("ggml-silero-") && lower.hasSuffix(".bin")
+    }
+
+    // Catalog sizes are approximate, but real files sit within ~0.1% of them; a truncated download falls far below.
+    static let incompleteSizeRatio = 0.9
+
+    /// True when `filename` is exactly a catalog file and is clearly smaller than the catalog says.
+    static func isIncomplete(filename: String, sizeBytes: Int64) -> Bool {
+        let lower = filename.lowercased()
+        guard let entry = availableModels.first(where: { $0.filename.lowercased() == lower }) else {
+            return false
+        }
+        return Double(sizeBytes) < Double(entry.sizeBytes) * incompleteSizeRatio
     }
 
     private static func makeModel(url: URL) -> InstalledModel {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-        return InstalledModel(url: url, sizeBytes: size, metadata: metadata(for: url.lastPathComponent))
+        return InstalledModel(url: url, sizeBytes: size, metadata: metadata(for: url.lastPathComponent),
+                              isIncomplete: isIncomplete(filename: url.lastPathComponent, sizeBytes: size))
     }
 
     /// Match an arbitrary filename against catalog entries. Tries an exact

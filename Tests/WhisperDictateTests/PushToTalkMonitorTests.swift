@@ -3,9 +3,9 @@ import Foundation
 import AppKit
 @testable import WhisperDictate
 
-/// Push-to-talk monitor tests use the test seams (`_testFeedFlags`,
-/// `_testMarkDirty`, `_testSetBinding`) to drive the state machine without
-/// needing NSEvent construction or accessibility permissions. The hold
+/// Push-to-talk monitor tests drive the production flags handler
+/// (`handleFlags(rawFlags:)`) plus the `_testMarkDirty` / `_testSetBinding`
+/// seams, without needing NSEvent construction or accessibility permissions. The hold
 /// threshold is shrunk to 50ms so timer-based assertions stay fast.
 @Suite(.serialized) struct PushToTalkMonitorTests {
 
@@ -34,9 +34,9 @@ import AppKit
         monitor.onLongHold = { longCount += 1 }
         monitor.onQuickTap = { tapCount += 1 }
 
-        monitor._testFeedFlags(rawFlags: Self.optionDown)
+        monitor.handleFlags(rawFlags: Self.optionDown)
         try await Task.sleep(nanoseconds: 120_000_000)  // 120 ms — past threshold
-        monitor._testFeedFlags(rawFlags: Self.allUp)
+        monitor.handleFlags(rawFlags: Self.allUp)
         try await Task.sleep(nanoseconds: 30_000_000)
 
         #expect(longCount == 1)
@@ -50,9 +50,9 @@ import AppKit
         monitor.onLongHold = { longCount += 1 }
         monitor.onQuickTap = { tapCount += 1 }
 
-        monitor._testFeedFlags(rawFlags: Self.optionDown)
+        monitor.handleFlags(rawFlags: Self.optionDown)
         try await Task.sleep(nanoseconds: 10_000_000)  // 10 ms — under threshold
-        monitor._testFeedFlags(rawFlags: Self.allUp)
+        monitor.handleFlags(rawFlags: Self.allUp)
         try await Task.sleep(nanoseconds: 100_000_000)
 
         #expect(tapCount == 1)
@@ -66,11 +66,11 @@ import AppKit
         monitor.onLongHold = { longCount += 1 }
         monitor.onQuickTap = { tapCount += 1 }
 
-        monitor._testFeedFlags(rawFlags: Self.optionDown)
+        monitor.handleFlags(rawFlags: Self.optionDown)
         // Simulate a keyDown (e.g. ⌥-e for é) before the threshold.
         monitor._testMarkDirty()
         try await Task.sleep(nanoseconds: 120_000_000)
-        monitor._testFeedFlags(rawFlags: Self.allUp)
+        monitor.handleFlags(rawFlags: Self.allUp)
         try await Task.sleep(nanoseconds: 30_000_000)
 
         #expect(longCount == 0)
@@ -84,11 +84,11 @@ import AppKit
         monitor.onLongHold = { longCount += 1 }
         monitor.onQuickTap = { tapCount += 1 }
 
-        monitor._testFeedFlags(rawFlags: Self.optionDown)
+        monitor.handleFlags(rawFlags: Self.optionDown)
         monitor._testMarkDirty()
         // Release fast — under threshold.
         try await Task.sleep(nanoseconds: 10_000_000)
-        monitor._testFeedFlags(rawFlags: Self.allUp)
+        monitor.handleFlags(rawFlags: Self.allUp)
         try await Task.sleep(nanoseconds: 30_000_000)
 
         #expect(longCount == 0)
@@ -103,11 +103,11 @@ import AppKit
         monitor.onQuickTap = { tapCount += 1 }
 
         // Press ⌥, then add ⌘ while still holding ⌥.
-        monitor._testFeedFlags(rawFlags: Self.optionDown)
+        monitor.handleFlags(rawFlags: Self.optionDown)
         let optionPlusCommand = Self.optionDown | NSEvent.ModifierFlags.command.rawValue
-        monitor._testFeedFlags(rawFlags: optionPlusCommand)
+        monitor.handleFlags(rawFlags: optionPlusCommand)
         try await Task.sleep(nanoseconds: 120_000_000)
-        monitor._testFeedFlags(rawFlags: Self.allUp)
+        monitor.handleFlags(rawFlags: Self.allUp)
         try await Task.sleep(nanoseconds: 30_000_000)
 
         #expect(longCount == 0)
@@ -122,16 +122,16 @@ import AppKit
         monitor.onQuickTap = { tapCount += 1 }
 
         // First: a chord (dirty). Should produce nothing.
-        monitor._testFeedFlags(rawFlags: Self.optionDown)
+        monitor.handleFlags(rawFlags: Self.optionDown)
         monitor._testMarkDirty()
         try await Task.sleep(nanoseconds: 100_000_000)
-        monitor._testFeedFlags(rawFlags: Self.allUp)
+        monitor.handleFlags(rawFlags: Self.allUp)
         try await Task.sleep(nanoseconds: 30_000_000)
 
         // Second: a clean long-hold. Should fire onLongHold exactly once.
-        monitor._testFeedFlags(rawFlags: Self.optionDown)
+        monitor.handleFlags(rawFlags: Self.optionDown)
         try await Task.sleep(nanoseconds: 120_000_000)
-        monitor._testFeedFlags(rawFlags: Self.allUp)
+        monitor.handleFlags(rawFlags: Self.allUp)
         try await Task.sleep(nanoseconds: 30_000_000)
 
         #expect(longCount == 1)
@@ -146,13 +146,78 @@ import AppKit
         monitor.onQuickTap = { tapCount += 1 }
 
         // Hold past threshold so onLongHold fires, then release.
-        monitor._testFeedFlags(rawFlags: Self.optionDown)
+        monitor.handleFlags(rawFlags: Self.optionDown)
         try await Task.sleep(nanoseconds: 120_000_000)
         #expect(longCount == 1)
-        monitor._testFeedFlags(rawFlags: Self.allUp)
+        monitor.handleFlags(rawFlags: Self.allUp)
         try await Task.sleep(nanoseconds: 30_000_000)
         // Release after a long-hold must not also fire a quick-tap.
         #expect(longCount == 1)
         #expect(tapCount == 0)
+    }
+
+    /// Feeds a short tap and a long hold; returns (longCount, tapCount).
+    private func tapThenHold(_ monitor: PushToTalkMonitor) async throws -> (Int, Int) {
+        var longCount = 0
+        var tapCount = 0
+        monitor.onLongHold = { longCount += 1 }
+        monitor.onQuickTap = { tapCount += 1 }
+
+        monitor.handleFlags(rawFlags: Self.optionDown)
+        try await Task.sleep(nanoseconds: 10_000_000)
+        monitor.handleFlags(rawFlags: Self.allUp)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        monitor.handleFlags(rawFlags: Self.optionDown)
+        try await Task.sleep(nanoseconds: 120_000_000)
+        monitor.handleFlags(rawFlags: Self.allUp)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        return (longCount, tapCount)
+    }
+
+    @Test func paused_monitor_ignores_flags() async throws {
+        let monitor = makeMonitor(threshold: 0.05)
+        // The shortcut recorder pauses PTT through this notification.
+        NotificationCenter.default.post(name: .shortcutsRecordingChanged, object: nil,
+                                        userInfo: ["active": true])
+        defer {
+            NotificationCenter.default.post(name: .shortcutsRecordingChanged, object: nil,
+                                            userInfo: ["active": false])
+        }
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        let (longCount, tapCount) = try await tapThenHold(monitor)
+        #expect(longCount == 0)
+        #expect(tapCount == 0)
+    }
+
+    @Test func key_combo_binding_ignores_flags() async throws {
+        let monitor = makeMonitor(threshold: 0.05)
+        // ⌥A is a key combo, not a bare modifier, so flags alone never trigger it.
+        monitor._testSetBinding(ShortcutBinding(
+            keyCode: 0,
+            modifierFlags: NSEvent.ModifierFlags.option.rawValue,
+            keyLabel: "A"
+        ))
+
+        let (longCount, tapCount) = try await tapThenHold(monitor)
+        #expect(longCount == 0)
+        #expect(tapCount == 0)
+    }
+
+    @Test func bare_binding_without_modifier_ignores_flags() async throws {
+        let monitor = makeMonitor(threshold: 0.05)
+        monitor._testSetBinding(ShortcutBinding(
+            keyCode: ShortcutBinding.bareModifierKeyCode,
+            modifierFlags: 0,
+            keyLabel: nil
+        ))
+        var longCount = 0
+        monitor.onLongHold = { longCount += 1 }
+
+        // All modifiers up "matches" an empty binding; it must not start a press.
+        monitor.handleFlags(rawFlags: Self.allUp)
+        try await Task.sleep(nanoseconds: 120_000_000)
+
+        #expect(longCount == 0)
     }
 }

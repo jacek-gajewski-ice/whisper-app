@@ -1,7 +1,8 @@
 import AppKit
 
-/// Global keyboard shortcuts for the dictation pipeline. Each invocation reads
-/// the live binding from `Defaults`; the recorder UI pauses this monitor via
+/// Global keyboard shortcuts for the dictation pipeline. Bindings are loaded
+/// from `Defaults` at construction and reloaded on `.shortcutBindingsChanged`,
+/// so key presses never touch UserDefaults; the recorder UI pauses this monitor via
 /// `.shortcutsRecordingChanged` so the user can rebind the same combo they're
 /// trying to listen for.
 @MainActor
@@ -10,6 +11,7 @@ final class ShortcutManager {
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var paused = false
+    private var bindings = ShortcutManager.loadBindings()
     private let log = Log.category("Shortcuts")
 
     init(controller: DictationController) {
@@ -19,6 +21,11 @@ final class ShortcutManager {
         ) { [weak self] note in
             let active = (note.userInfo?["active"] as? Bool) ?? false
             MainActor.assumeIsolated { self?.paused = active }
+        }
+        NotificationCenter.default.addObserver(
+            forName: .shortcutBindingsChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.bindings = ShortcutManager.loadBindings() }
         }
     }
 
@@ -38,11 +45,6 @@ final class ShortcutManager {
         log.info("shortcuts installed (global + local)")
     }
 
-    func stop() {
-        if let m = globalMonitor { NSEvent.removeMonitor(m); globalMonitor = nil }
-        if let m = localMonitor { NSEvent.removeMonitor(m); localMonitor = nil }
-    }
-
     deinit {
         if let m = globalMonitor { NSEvent.removeMonitor(m) }
         if let m = localMonitor { NSEvent.removeMonitor(m) }
@@ -50,24 +52,37 @@ final class ShortcutManager {
 
     private func handle(_ event: NSEvent) {
         guard !paused else { return }
-        let raw = event.modifierFlags.rawValue
-        let kc = event.keyCode
-
-        if matches(.toggle, keyCode: kc, eventFlags: raw) {
+        let kind = Self.action(keyCode: event.keyCode,
+                               eventFlags: event.modifierFlags.rawValue,
+                               bindings: bindings)
+        switch kind {
+        case .toggle:
             DispatchQueue.main.async { [weak self] in self?.controller?.toggle() }
-        } else if matches(.repaste, keyCode: kc, eventFlags: raw) {
+        case .repaste:
             DispatchQueue.main.async { [weak self] in self?.controller?.repasteLast() }
-        } else if matches(.cancel, keyCode: kc, eventFlags: raw) {
+        case .cancel:
             DispatchQueue.main.async { [weak self] in self?.controller?.cancel() }
-        } else if matches(.reEnhance, keyCode: kc, eventFlags: raw) {
+        case .reEnhance:
             DispatchQueue.main.async { [weak self] in self?.controller?.reEnhanceLast() }
+        case .pushToTalk, nil:
+            break
         }
     }
 
-    private func matches(_ kind: ShortcutKind, keyCode: UInt16, eventFlags: UInt) -> Bool {
-        let b = Defaults.binding(for: kind)
-        guard !b.isBareModifier else { return false }
-        guard b.keyCode != 0 else { return false }   // unbound
-        return keyCode == b.keyCode && b.matches(eventFlags: eventFlags)
+    /// Order matters: when two kinds share a combo, the earlier one wins.
+    nonisolated private static let keyDownKinds: [ShortcutKind] = [.toggle, .repaste, .cancel, .reEnhance]
+
+    nonisolated private static func loadBindings() -> [ShortcutKind: ShortcutBinding] {
+        Dictionary(uniqueKeysWithValues: keyDownKinds.map { ($0, Defaults.binding(for: $0)) })
+    }
+
+    /// The shortcut a key-down triggers, or nil. Bare-modifier and unbound
+    /// bindings never match.
+    nonisolated static func action(keyCode: UInt16, eventFlags: UInt,
+                                   bindings: [ShortcutKind: ShortcutBinding]) -> ShortcutKind? {
+        keyDownKinds.first { kind in
+            guard let b = bindings[kind], !b.isBareModifier, !b.isUnbound else { return false }
+            return keyCode == b.keyCode && b.matches(eventFlags: eventFlags)
+        }
     }
 }

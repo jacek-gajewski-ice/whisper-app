@@ -2,8 +2,8 @@ import SwiftUI
 
 struct MenuBarView: View {
     @ObservedObject var controller: DictationController
+    @ObservedObject var router: Router
     @EnvironmentObject private var shortcuts: ShortcutBindings
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
 
     @AppStorage(Defaults.enhanceTranscriptionKey) private var enhance: Bool = false
@@ -25,7 +25,7 @@ struct MenuBarView: View {
         .keyboardShortcut(.defaultAction)
 
         Button("Open WhisperDictate…") {
-            openWindow(id: "WhisperDictate")
+            showDashboard(openWindow)
             NSApp.activate(ignoringOtherApps: true)
         }
 
@@ -34,9 +34,9 @@ struct MenuBarView: View {
         Toggle("Enhance transcriptions", isOn: $enhance)
 
         Picker("Language", selection: $language) {
-            Text("Polish").tag("pl")
-            Text("English").tag("en")
-            Text("Auto-detect").tag("auto")
+            ForEach(Defaults.languageChoices(including: language), id: \.code) { choice in
+                Text(choice.label).tag(choice.code)
+            }
         }
 
         if !controller.lastTranscript.isEmpty {
@@ -47,11 +47,7 @@ struct MenuBarView: View {
 
         Divider()
 
-        Button("Settings…") {
-            openSettings()
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        .keyboardShortcut(",", modifiers: .command)
+        SettingsButton(router: router)
 
         Button("Quit WhisperDictate") {
             NSApp.terminate(nil)
@@ -66,5 +62,34 @@ struct MenuBarView: View {
     private var pttSymbol: String {
         let keys = shortcuts.pushToTalk.displayKeys
         return keys.isEmpty ? "?" : keys.joined()
+    }
+}
+
+/// "Settings…" (⌘,): opens the dashboard on its Settings page. Used by the
+/// menu-bar dropdown and the app's main-menu command.
+struct SettingsButton: View {
+    let router: Router
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Settings…") {
+            router.current = .settings
+            showDashboard(openWindow)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        .keyboardShortcut(",", modifiers: .command)
+    }
+}
+
+/// Brings the existing dashboard window to the front, or opens one when none
+/// is showing. `openWindow` on a `WindowGroup` always creates a new window.
+@MainActor
+func showDashboard(_ openWindow: OpenWindowAction) {
+    // A window closed with the red button can linger hidden in NSApp.windows; don't revive it.
+    if let window = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+    } else {
+        openWindow(id: "WhisperDictate")
     }
 }

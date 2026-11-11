@@ -3,12 +3,12 @@ import Foundation
 /// Downloads whisper.cpp `.bin` models from Hugging Face into
 /// `ModelRegistry.defaultDirectory`. Tracks per-filename progress as
 /// `@Published` state so SwiftUI rows can show a live progress bar; on
-/// success, calls `onComplete` so the panel can refresh its installed list.
+/// success, bumps `completedCount` so an observing panel can refresh its
+/// installed list. Owned by the app so downloads outlive the Models page.
 final class ModelDownloader: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published private(set) var progress: [String: Double] = [:]
     @Published private(set) var failed: Set<String> = []
-
-    var onComplete: (() -> Void)?
+    @Published private(set) var completedCount = 0
 
     private lazy var session: URLSession = {
         URLSession(configuration: .default, delegate: self, delegateQueue: nil)
@@ -81,15 +81,19 @@ final class ModelDownloader: NSObject, ObservableObject, URLSessionDownloadDeleg
 
         // Move synchronously — the temp file at `location` is deleted as soon
         // as this delegate method returns.
-        let success: Bool
-        do {
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
+        // An HTTP error still "finishes"; don't install the error page as a model.
+        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
+        var success = false
+        if (200..<300).contains(status) {
+            do {
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try FileManager.default.removeItem(at: dest)
+                }
+                try FileManager.default.moveItem(at: location, to: dest)
+                success = true
+            } catch {
+                success = false
             }
-            try FileManager.default.moveItem(at: location, to: dest)
-            success = true
-        } catch {
-            success = false
         }
 
         DispatchQueue.main.async { [weak self] in
@@ -97,7 +101,7 @@ final class ModelDownloader: NSObject, ObservableObject, URLSessionDownloadDeleg
             self.progress.removeValue(forKey: filename)
             if success {
                 self.failed.remove(filename)
-                self.onComplete?()
+                self.completedCount += 1
             } else {
                 self.failed.insert(filename)
             }

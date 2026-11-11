@@ -8,7 +8,8 @@ struct TranscribePanel: View {
     @State private var resultText: String = ""
     @State private var errorText: String?
 
-    @AppStorage(Defaults.languageKey) private var language: String = Defaults.defaultLanguage
+    // Per-file choice; dictation's global language stays untouched.
+    @State private var language = Defaults.language
 
     private let transcriber = Transcriber()
 
@@ -18,7 +19,7 @@ struct TranscribePanel: View {
                 Text("Transcribe a file")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Color.dsText)
-                Text("Drop audio or video and get a transcript with timestamps in seconds.")
+                Text("Drop audio or video and get a plain-text transcript.")
                     .font(.system(size: 12))
                     .foregroundStyle(Color.dsText2)
             }
@@ -72,7 +73,7 @@ struct TranscribePanel: View {
                     .padding(.vertical, 6)
                     .background(LinearGradient.brand)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                Text(".m4a · .mp3 · .wav · .flac · .mp4 · .mov · .webm")
+                Text(Transcriber.supportedExtensions.map { "." + $0 }.joined(separator: " · "))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Color.dsText3)
                     .padding(.top, 6)
@@ -85,6 +86,11 @@ struct TranscribePanel: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard urls.count == 1, let url = urls.first, Transcriber.isSupported(url) else { return false }
+            select(url)
+            return true
+        }
     }
 
     // MARK: - Mini player
@@ -97,20 +103,22 @@ struct TranscribePanel: View {
         return HStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(LinearGradient.brand)
+                    .fill(LinearGradient.brandSoft)
                     .frame(width: 36, height: 36)
-                Image(systemName: "play.fill")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white)
+                Image(systemName: "waveform")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.dsAccentLilac)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(url.lastPathComponent)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color.dsText)
                     .lineLimit(1)
-                ProgressView()
-                    .progressViewStyle(.linear)
-                    .tint(Color.dsViolet)
+                if transcribing {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .tint(Color.dsViolet)
+                }
                 Text("\(sizeStr)")
                     .font(.system(size: 10))
                     .monospacedDigit()
@@ -183,9 +191,6 @@ struct TranscribePanel: View {
                     .foregroundStyle(Color.dsText)
                     .lineLimit(1)
                 Spacer()
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color.dsText3)
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
@@ -202,15 +207,12 @@ struct TranscribePanel: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Language").dsSmallCaps()
             Menu {
-                Button("Auto") { language = "auto" }
-                Button("English") { language = "en" }
-                Button("Polish")  { language = "pl" }
-                Button("Spanish") { language = "es" }
-                Button("French")  { language = "fr" }
-                Button("German")  { language = "de" }
+                ForEach(Defaults.languageChoices(including: language), id: \.code) { choice in
+                    Button(choice.label) { language = choice.code }
+                }
             } label: {
                 HStack {
-                    Text(language.isEmpty ? "Auto" : language.uppercased())
+                    Text(Defaults.languageChoices(including: language).first { $0.code == language }?.label ?? language)
                         .font(.system(size: 12))
                         .foregroundStyle(Color.dsText)
                     Spacer()
@@ -226,8 +228,11 @@ struct TranscribePanel: View {
                         .strokeBorder(Color.dsHairline, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
+            // The borderless style replaces a custom label with its own title + icon; plain keeps it.
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
         }
     }
@@ -238,21 +243,27 @@ struct TranscribePanel: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.audio, .movie, .mpeg4Audio, .mp3, .wav]
+        panel.allowedContentTypes = Transcriber.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK, let url = panel.url {
-            pickedFile = url
-            resultText = ""
-            errorText = nil
+            select(url)
         }
+    }
+
+    private func select(_ url: URL) {
+        pickedFile = url
+        resultText = ""
+        errorText = nil
     }
 
     private func transcribe(url: URL) {
         transcribing = true
         resultText = ""
         errorText = nil
+        var settings = TranscriberSettings.fromDefaults()
+        settings.language = language
         Task {
             do {
-                let text = try await transcriber.transcribe(wav: url, settings: .fromDefaults())
+                let text = try await transcriber.transcribe(wav: url, settings: settings)
                 await MainActor.run {
                     resultText = text
                     transcribing = false

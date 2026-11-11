@@ -38,10 +38,8 @@ struct ShortcutBinding: Codable, Equatable {
 
     var isBareModifier: Bool { keyCode == Self.bareModifierKeyCode }
 
-    var modifiers: NSEvent.ModifierFlags {
-        NSEvent.ModifierFlags(rawValue: modifierFlags)
-            .intersection(.deviceIndependentFlagsMask)
-    }
+    /// No shortcut assigned. Key code 0 alone can't signal this: it is the A key.
+    var isUnbound: Bool { keyCode == 0 && modifierFlags == 0 && keyLabel == nil }
 
     var displayKeys: [String] {
         var keys: [String] = []
@@ -106,8 +104,7 @@ struct ShortcutBinding: Codable, Equatable {
         modifierFlags: 0,
         keyLabel: "Esc")
 
-    /// Default unbound — keyCode 0 with no modifiers means "no shortcut",
-    /// rendered as "—" by `displayKeys`.
+    /// Default unbound (see `isUnbound`); the Settings row renders it as "—".
     static let reEnhanceDefault = ShortcutBinding(
         keyCode: 0,
         modifierFlags: 0,

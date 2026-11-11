@@ -64,19 +64,19 @@ final class PushToTalkMonitor {
         guard flagsGlobalMonitor == nil else { return }
 
         flagsGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            self?.handleFlags(event)
+            self?.handleFlags(rawFlags: event.modifierFlags.rawValue)
         }
         flagsLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            self?.handleFlags(event)
+            self?.handleFlags(rawFlags: event.modifierFlags.rawValue)
             return event
         }
 
         let interveningMask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-        interveningGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: interveningMask) { [weak self] event in
-            self?.markDirty(reason: "global \(event.type.rawValue)")
+        interveningGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: interveningMask) { [weak self] _ in
+            self?.markDirty()
         }
         interveningLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: interveningMask) { [weak self] event in
-            self?.markDirty(reason: "local \(event.type.rawValue)")
+            self?.markDirty()
             return event
         }
 
@@ -92,12 +92,13 @@ final class PushToTalkMonitor {
 
     deinit { stop() }
 
-    private func handleFlags(_ event: NSEvent) {
+    // Internal rather than private so tests drive the same code path as the event monitors.
+    func handleFlags(rawFlags: UInt) {
         guard !paused, binding.isBareModifier else { return }
         guard binding.modifierFlags & ShortcutBinding.modBits != 0 else { return }
 
-        let pressed = binding.matches(eventFlags: event.modifierFlags.rawValue)
-        let activeMods = event.modifierFlags.rawValue & ShortcutBinding.modBits
+        let pressed = binding.matches(eventFlags: rawFlags)
+        let activeMods = rawFlags & ShortcutBinding.modBits
         let bindingMods = binding.modifierFlags & ShortcutBinding.modBits
 
         if pressed && activePress == nil {
@@ -114,7 +115,7 @@ final class PushToTalkMonitor {
                 let stillHoldingBoundModifier = (activeMods & bindingMods) == bindingMods
                 if stillHoldingBoundModifier {
                     // Extra modifier added — chord. Stay tracking until release.
-                    markDirty(reason: "extra modifier")
+                    markDirty()
                 } else {
                     // Bound modifier released — finalize.
                     endPress()
@@ -158,7 +159,7 @@ final class PushToTalkMonitor {
         // else: between thresholds (shouldn't happen — work item would have fired).
     }
 
-    private func markDirty(reason: String) {
+    private func markDirty() {
         guard var p = activePress, !p.dirty else { return }
         p.dirty = true
         p.workItem?.cancel()
@@ -173,33 +174,9 @@ final class PushToTalkMonitor {
 
     // MARK: - Test seams
 
-    /// Test-only: feed raw modifier flags into the press/release state machine
-    /// without depending on NSEvent construction.
-    func _testFeedFlags(rawFlags: UInt) {
-        guard !paused, binding.isBareModifier else { return }
-        guard binding.modifierFlags & ShortcutBinding.modBits != 0 else { return }
-
-        let pressed = binding.matches(eventFlags: rawFlags)
-        let activeMods = rawFlags & ShortcutBinding.modBits
-        let bindingMods = binding.modifierFlags & ShortcutBinding.modBits
-
-        if pressed && activePress == nil {
-            beginPress()
-            return
-        }
-        if activePress != nil && !pressed {
-            let stillHoldingBoundModifier = (activeMods & bindingMods) == bindingMods
-            if stillHoldingBoundModifier {
-                markDirty(reason: "test extra modifier")
-            } else {
-                endPress()
-            }
-        }
-    }
-
     /// Test-only: simulate an intervening keyDown / mouseDown.
     func _testMarkDirty() {
-        markDirty(reason: "test intervening")
+        markDirty()
     }
 
     /// Test-only: override the binding without going through Defaults.

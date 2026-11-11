@@ -6,6 +6,8 @@ struct SettingsPanel: View {
     @AppStorage(Defaults.playSoundsKey)             private var playSounds: Bool = true
     @AppStorage(Defaults.enhanceTranscriptionKey)   private var enhance: Bool = false
     @AppStorage(Defaults.hapticFeedbackKey)         private var haptic: Bool = false
+    // Empty means no override: Defaults.whisperCliPath falls back to the bundled binary.
+    @AppStorage(Defaults.whisperCliPathKey)         private var whisperCliPath: String = ""
 
     @State private var launchAtLogin: Bool = LaunchAtLogin.isEnabled
 
@@ -36,7 +38,7 @@ struct SettingsPanel: View {
                 ShortcutRecorderRow(
                     kind: .pushToTalk,
                     title: "Push-to-dictate",
-                    sub: "Hold the key to record, release to paste."
+                    sub: "Hold to start recording, tap again to stop and paste."
                 )
                 DSHairline()
                 ShortcutRecorderRow(
@@ -56,7 +58,7 @@ struct SettingsPanel: View {
                 ShortcutRecorderRow(
                     kind: .cancel,
                     title: "Cancel current recording",
-                    sub: "Discards in-progress audio without pasting."
+                    sub: "Stops recording or transcription without pasting."
                 )
                 DSHairline()
                 ShortcutRecorderRow(
@@ -78,6 +80,8 @@ struct SettingsPanel: View {
                 toggleRow(title: "Auto-paste after dictation", sub: "Synthesize ⌘V into the foreground app.", isOn: $autoPaste)
                 DSHairline()
                 toggleRow(title: "Launch at login", sub: "Start WhisperDictate automatically when you log in.", isOn: launchAtLoginBinding)
+                DSHairline()
+                whisperCliRow
             }
         }
         .onAppear { launchAtLogin = LaunchAtLogin.isEnabled }
@@ -102,6 +106,46 @@ struct SettingsPanel: View {
             content()
         }
         .panelStyle()
+    }
+
+    private var whisperCliRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("whisper-cli override")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.dsText)
+                Text("Leave empty to use the whisper-cli bundled in the app (Homebrew's when running outside the bundle).")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.dsText3)
+            }
+            HStack(spacing: 8) {
+                TextField(Defaults.defaultWhisperCliPath, text: $whisperCliPath)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Color.dsText)
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+                    .background(Color.white.opacity(0.03))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.dsHairline, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Button("Browse…") { pickWhisperCli() }
+                    .buttonStyle(.darkBordered)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private func pickWhisperCli() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.showsHiddenFiles = true
+        if panel.runModal() == .OK, let url = panel.url { whisperCliPath = url.path }
     }
 
     private func toggleRow(title: String, sub: String, isOn: Binding<Bool>) -> some View {
@@ -256,6 +300,10 @@ private struct ShortcutRecorderRow: View {
                 return nil
             }
             if kind.requiresModifier && modOnly == 0 {
+                return nil
+            }
+            // PTT only matches a bare modifier; a key binding would never fire.
+            if kind.allowsBareModifier {
                 return nil
             }
             shortcuts.update(kind, to: ShortcutBinding(

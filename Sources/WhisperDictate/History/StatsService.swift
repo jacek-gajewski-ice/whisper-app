@@ -25,9 +25,6 @@ struct WeeklyStats {
 }
 
 enum StatsService {
-    /// Estimate of typing speed in wpm. Used to convert dictated words → time saved.
-    private static let typingWordsPerSecond = 1.0 / 0.4   // ≈150 wpm
-
     /// Average word length in characters; defines "keystrokes saved per word".
     private static let avgWordLength = 5
 
@@ -51,19 +48,30 @@ enum StatsService {
         )
     }
 
-    /// Per-day word counts across the most recent `days` buckets, oldest → newest.
+    enum DailyMetric { case sessions, words, wpm, keystrokes }
+
+    /// Per-day values of `metric` across the most recent `days` buckets, oldest → newest.
     /// Used as the sparkline input. Returns zeros for empty days.
-    static func dailyBuckets(records: [HistoryRecord], days: Int = 12, now: Date = Date(), calendar: Calendar = .current) -> [Double] {
+    static func dailyBuckets(records: [HistoryRecord], metric: DailyMetric = .words, days: Int = 12, now: Date = Date(), calendar: Calendar = .current) -> [Double] {
         guard days > 0 else { return [] }
         let endDay = calendar.startOfDay(for: now)
-        var buckets = Array(repeating: 0.0, count: days)
+        var perDay = Array(repeating: [HistoryRecord](), count: days)
         for r in records {
             let day = calendar.startOfDay(for: r.timestamp)
             guard let diff = calendar.dateComponents([.day], from: day, to: endDay).day else { continue }
             let idx = days - 1 - diff
-            if idx >= 0 && idx < days { buckets[idx] += Double(r.words) }
+            if idx >= 0 && idx < days { perDay[idx].append(r) }
         }
-        return buckets
+        // Same aggregate as the weekly figures, so WPM stays a ratio of totals per day.
+        return perDay.map { dayRecords in
+            let a = aggregate(dayRecords)
+            switch metric {
+            case .sessions: return Double(a.sessions)
+            case .words: return Double(a.words)
+            case .wpm: return a.wpm
+            case .keystrokes: return Double(a.keystrokes)
+            }
+        }
     }
 
     // MARK: - Internals

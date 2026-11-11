@@ -3,27 +3,23 @@ import SwiftUI
 enum StatusKind {
     case granted
     case pending
-    case denied
 
     var label: String {
         switch self {
         case .granted: return "Granted"
         case .pending: return "Pending"
-        case .denied:  return "Denied"
         }
     }
     var tint: Color {
         switch self {
         case .granted: return .dsEmerald
         case .pending: return .dsAmber
-        case .denied:  return .dsRose
         }
     }
     var symbol: String? {
         switch self {
         case .granted: return "checkmark"
         case .pending: return nil
-        case .denied:  return "xmark"
         }
     }
 }

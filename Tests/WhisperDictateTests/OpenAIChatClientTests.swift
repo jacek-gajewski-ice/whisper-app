@@ -34,6 +34,15 @@ import Foundation
         #expect(body["temperature"] as? Double == 1.0)
     }
 
+    @Test func omits_temperature_for_gpt6_family() async throws {
+        URLProtocolStub.stub(json: okJSON("ok"))
+        let client = OpenAIChatClient.openAI(apiKey: "k", session: .stubbed())
+        _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "gpt-6-luna")
+        let req = try #require(URLProtocolStub.requests.last)
+        let body = try JSONSerialization.jsonObject(with: req.bodyStreamData()) as! [String: Any]
+        #expect(body["temperature"] == nil)
+    }
+
     @Test func openai_uses_bearer_auth_no_referer() async throws {
         URLProtocolStub.stub(json: okJSON("ok"))
         let client = OpenAIChatClient.openAI(apiKey: "secret", session: .stubbed())

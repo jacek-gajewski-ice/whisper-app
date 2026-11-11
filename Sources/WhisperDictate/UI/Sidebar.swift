@@ -47,13 +47,19 @@ struct Sidebar: View {
                     .foregroundStyle(Color.dsText)
                 HStack(spacing: 5) {
                     PulseDot()
-                    Text("Ready · v1.0")
+                    Text(Sidebar.statusLabel(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String))
                         .font(.system(size: 10))
                         .foregroundStyle(Color.dsText3)
                 }
             }
             Spacer()
         }
+    }
+
+    /// Unassembled builds (`swift run`, tests) have no bundle version, so the label drops it.
+    nonisolated static func statusLabel(version: String?) -> String {
+        guard let version, !version.isEmpty else { return "Ready" }
+        return "Ready · v\(version)"
     }
 
     private var navList: some View {
@@ -96,7 +102,7 @@ private struct NavRow: View {
                 Image(systemName: route.symbol)
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: 16)
-                Text(route.sidebarLabel)
+                Text(route.title)
                     .font(.system(size: 13, weight: .medium))
                 Spacer()
             }

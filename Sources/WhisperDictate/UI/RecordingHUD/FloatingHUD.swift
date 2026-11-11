@@ -7,6 +7,8 @@ import SwiftUI
 /// paste.
 struct FloatingHUD: View {
     @ObservedObject var controller: DictationController
+    // The panel hosting this view outlives Settings changes, so reload on rebind.
+    @State private var cancelHint = FloatingHUD.cancelHint(for: Defaults.binding(for: .cancel))
 
     var body: some View {
         Button(action: { controller.toggle() }) {
@@ -17,10 +19,12 @@ struct FloatingHUD: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.dsText)
                         .lineLimit(1)
-                    Text("Esc to cancel")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.dsText3)
-                        .lineLimit(1)
+                    if let cancelHint {
+                        Text(cancelHint)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.dsText3)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 6)
                 trailingIndicator
@@ -35,6 +39,15 @@ struct FloatingHUD: View {
             .shadow(color: .black.opacity(0.45), radius: 16, x: 0, y: 6)
         }
         .buttonStyle(.plain)
+        .onReceive(NotificationCenter.default.publisher(for: .shortcutBindingsChanged)) { _ in
+            cancelHint = FloatingHUD.cancelHint(for: Defaults.binding(for: .cancel))
+        }
+    }
+
+    /// Nil when the binding can't fire as a key-down shortcut, so the hint never promises a dead key.
+    nonisolated static func cancelHint(for binding: ShortcutBinding) -> String? {
+        guard !binding.isUnbound, !binding.isBareModifier else { return nil }
+        return "\(binding.displayKeys.joined()) to cancel"
     }
 
     private var stateLabel: String {
@@ -60,7 +73,7 @@ struct FloatingHUD: View {
     @ViewBuilder
     private var trailingIndicator: some View {
         if isRecording {
-            FloatingAudioBars(level: controller.audioLevel)
+            FloatingAudioBars(audioLevel: controller.audioLevel)
         } else {
             ProgressView()
                 .progressViewStyle(.circular)
@@ -79,7 +92,8 @@ struct FloatingHUD: View {
 /// gentle idle wobble when the level is at floor so the HUD never looks dead
 /// during quiet moments.
 struct FloatingAudioBars: View {
-    let level: Float
+    // Observed here, not read by the parent, so 30 Hz updates re-render only the bars.
+    @ObservedObject var audioLevel: AudioLevel
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.05)) { context in
@@ -90,7 +104,7 @@ struct FloatingAudioBars: View {
                 let gap: CGFloat = 3
                 let totalW = CGFloat(bars) * barW + CGFloat(bars - 1) * gap
                 let originX = (size.width - totalW) / 2
-                let lvl = CGFloat(max(0.05, min(1, level)))
+                let lvl = CGFloat(max(0.05, min(1, audioLevel.value)))
                 for i in 0..<bars {
                     let phase = sin(date * 8 + Double(i) * 1.4) * 0.5 + 0.5
                     let jitter = 0.3 + 0.7 * CGFloat(phase)

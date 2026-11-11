@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Subprocess-based provider. Args template is `[String]` with `{{user}}` /
 /// `{{system}}` placeholders that get substituted into argv slots **without**
@@ -23,39 +24,60 @@ struct ClaudeCodeCLIClient: EnhancementProvider {
                .replacingOccurrences(of: "{{system}}", with: systemMessage)
         }
 
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: resolved)
-            proc.arguments = Array(substituted)
-            proc.environment = Self.augmentedEnvironment()
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: resolved)
+        proc.arguments = Array(substituted)
+        proc.environment = Self.augmentedEnvironment()
 
-            let outPipe = Pipe()
-            let errPipe = Pipe()
-            proc.standardOutput = outPipe
-            proc.standardError = errPipe
-            // claude waits up to 3s for stdin data when -p is set; redirect
-            // to /dev/null so it proceeds immediately.
-            proc.standardInput = FileHandle(forReadingAtPath: "/dev/null")
+        // Set by timeout/cancel; terminationHandler stays the only place that resumes.
+        let killReason = OSAllocatedUnfairLock<EnhancementError?>(initialState: nil)
+        let kill: @Sendable (EnhancementError) -> Void = { reason in
+            guard proc.isRunning else { return }
+            killReason.withLock { $0 = $0 ?? reason }
+            proc.terminate()
+        }
+        let timeout = DispatchWorkItem { kill(.timeout) }
 
-            proc.terminationHandler = { p in
-                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                let stdout = String(data: outData, encoding: .utf8) ?? ""
-                let stderr = String(data: errData, encoding: .utf8) ?? ""
-                if p.terminationStatus == 0 {
-                    cont.resume(returning: stdout.trimmingCharacters(in: .newlines))
-                } else {
-                    let msg = stderr.isEmpty ? "exit code \(p.terminationStatus)" : stderr
-                    cont.resume(throwing: EnhancementError.providerError(msg))
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                proc.standardOutput = outPipe
+                proc.standardError = errPipe
+                // claude waits up to 3s for stdin data when -p is set; redirect
+                // to /dev/null so it proceeds immediately.
+                proc.standardInput = FileHandle(forReadingAtPath: "/dev/null")
+
+                proc.terminationHandler = { p in
+                    timeout.cancel()
+                    let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    let stdout = String(data: outData, encoding: .utf8) ?? ""
+                    let stderr = String(data: errData, encoding: .utf8) ?? ""
+                    if p.terminationStatus == 0 {
+                        cont.resume(returning: stdout.trimmingCharacters(in: .newlines))
+                    } else if let reason = killReason.withLock({ $0 }) {
+                        cont.resume(throwing: reason)
+                    } else {
+                        let msg = stderr.isEmpty ? "exit code \(p.terminationStatus)" : stderr
+                        cont.resume(throwing: EnhancementError.providerError(msg))
+                    }
                 }
-            }
 
-            do {
-                try proc.run()
-            } catch {
-                cont.resume(throwing: EnhancementError.notConfigured(
-                    "Failed to spawn \(resolved): \(error.localizedDescription)"))
+                do {
+                    try proc.run()
+                } catch {
+                    cont.resume(throwing: EnhancementError.notConfigured(
+                        "Failed to spawn \(resolved): \(error.localizedDescription)"))
+                    return
+                }
+                DispatchQueue.global().asyncAfter(
+                    deadline: .now() + .seconds(timeoutSeconds), execute: timeout)
+                // A cancel that arrived before launch found nothing to kill.
+                if Task.isCancelled { kill(.cancelled) }
             }
+        } onCancel: {
+            kill(.cancelled)
         }
     }
 
