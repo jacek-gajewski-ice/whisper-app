@@ -483,10 +483,9 @@ The app outgrew the menu-bar-plus-Settings-window scope. Now ships with a full S
 - There is no About screen; the app version shows only in the sidebar ("Ready · v<version>").
 - Enhancement metadata (`promptName`, `provider`, `enhancementModel`, `enhancementDurationSec`) is stored in history but no panel shows it, and an enhanced row's raw transcript cannot be viewed (lists show `displayText`).
 - The newly listed Claude 5.5 and GPT-6 models reason by default, but the 15 s cloud timeout and Anthropic's fixed `max_tokens` (4096; `verify()` probes with 1) were sized for non-reasoning models — which is why the Anthropic default stayed on `claude-haiku-4-5`. A reply cut off at 4096 tokens is now detected (#28), but the limit itself is unchanged. Model IDs are documentation-checked, not call-tested.
-- `.github/workflows/test.yml` has never run. `scripts/test.sh` hardcodes Command Line Tools paths (Testing.framework, the testing macro plugin), and GitHub's macOS runners select Xcode, so those paths may not exist there.
+- `scripts/release.sh --generate-notes` gives a release whose notes are only a changelog link; v1.0.1's notes (changes, install steps, SHA-256) were written by hand.
 - Nothing has run on a Mac without Homebrew (the `sandbox-exec` read-deny stands in for that).
 - Whether the ~18 s first-run Metal shader compile repeats after every app update has not been checked.
-- `scripts/release.sh --publish` has never run: tag creation, tag push and `gh release create` are untested.
 - The Silero VAD model cannot be downloaded from inside the app (AI Models hides `ggml-silero-*` files), so without one placed by hand in `~/.local/share/whisper`, "Skip silence" has no effect and silence is still transcribed (#25). Repeated annotations such as `[BLANK_AUDIO] [BLANK_AUDIO]` are not stripped. The Settings subtitle naming the Silero file is computed on render and does not refresh live.
 - A changed "Keep history" setting takes effect at the next launch or the next transcription, not when it is picked.
 - History records store the language *setting*, not the detected language, so `auto` can appear as a language chip ("Auto-detect").
