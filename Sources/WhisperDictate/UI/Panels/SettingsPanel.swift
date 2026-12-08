@@ -3,9 +3,13 @@ import AppKit
 
 struct SettingsPanel: View {
     @AppStorage(Defaults.autoPasteKey)              private var autoPaste: Bool = true
+    @AppStorage(Defaults.restoreClipboardAfterPasteKey) private var restoreClipboard: Bool = true
     @AppStorage(Defaults.playSoundsKey)             private var playSounds: Bool = true
     @AppStorage(Defaults.enhanceTranscriptionKey)   private var enhance: Bool = false
     @AppStorage(Defaults.hapticFeedbackKey)         private var haptic: Bool = false
+    @AppStorage(Defaults.captureOnKeyDownKey)       private var captureOnKeyDown: Bool = false
+    @AppStorage(Defaults.vadEnabledKey)             private var vadEnabled: Bool = true
+    @AppStorage(Defaults.historyRetentionDaysKey)   private var historyRetentionDays: Int = 0
     // Empty means no override: Defaults.whisperCliPath falls back to the bundled binary.
     @AppStorage(Defaults.whisperCliPathKey)         private var whisperCliPath: String = ""
 
@@ -40,6 +44,10 @@ struct SettingsPanel: View {
                     title: "Push-to-dictate",
                     sub: "Hold to start recording, tap again to stop and paste."
                 )
+                DSHairline()
+                toggleRow(title: "Start capturing on key press",
+                          sub: "Records from the moment the push-to-talk key goes down, so the first word is not clipped. The microphone turns on briefly on every press of that key.",
+                          isOn: $captureOnKeyDown)
                 DSHairline()
                 ShortcutRecorderRow(
                     kind: .toggle,
@@ -79,7 +87,15 @@ struct SettingsPanel: View {
             section("Behavior") {
                 toggleRow(title: "Auto-paste after dictation", sub: "Synthesize ⌘V into the foreground app.", isOn: $autoPaste)
                 DSHairline()
+                toggleRow(title: "Restore clipboard after pasting",
+                          sub: "Puts back what was on the clipboard once the transcript has been pasted. The re-paste shortcut still works.",
+                          isOn: $restoreClipboard)
+                DSHairline()
                 toggleRow(title: "Launch at login", sub: "Start WhisperDictate automatically when you log in.", isOn: launchAtLoginBinding)
+                DSHairline()
+                historyRetentionRow
+                DSHairline()
+                toggleRow(title: "Skip silence (voice activity detection)", sub: vadSubtitle, isOn: $vadEnabled)
                 DSHairline()
                 whisperCliRow
             }
@@ -106,6 +122,38 @@ struct SettingsPanel: View {
             content()
         }
         .panelStyle()
+    }
+
+    private var vadSubtitle: String {
+        if let model = ModelRegistry.vadModel(in: ModelRegistry.defaultDirectory) {
+            return "Transcribes only the parts with speech, for dictation and files. Using \(model.lastPathComponent)."
+        }
+        return "No Silero model (ggml-silero-*.bin) found in ~/.local/share/whisper, so this has no effect."
+    }
+
+    private var historyRetentionRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Keep history")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.dsText)
+                Text("Older transcriptions are deleted at launch and after each new one.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.dsText3)
+            }
+            Spacer()
+            Picker("Keep history", selection: $historyRetentionDays) {
+                Text("Forever").tag(0)
+                Text("30 days").tag(30)
+                Text("90 days").tag(90)
+                Text("1 year").tag(365)
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     private var whisperCliRow: some View {
@@ -159,7 +207,7 @@ struct SettingsPanel: View {
                     .foregroundStyle(Color.dsText3)
             }
             Spacer()
-            DSToggle(isOn: isOn)
+            DSToggle(label: title, isOn: isOn)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -192,7 +240,14 @@ private struct ShortcutRecorderRow: View {
             }
             Spacer()
 
+            // The row is tapped, not a Button; the reset button stays a separate element.
             pill
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(title) shortcut")
+                .accessibilityValue(isRecording ? "Recording, press the new shortcut"
+                                                : (binding.displayKeys.isEmpty ? "Not set" : binding.displayKeys.joined()))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { togglePill() }
 
             if binding != kind.defaultBinding {
                 Button { shortcuts.reset(kind) } label: {
@@ -201,6 +256,7 @@ private struct ShortcutRecorderRow: View {
                 }
                 .buttonStyle(.darkBordered)
                 .help("Reset to default")
+                .accessibilityLabel("Reset \(title) to default")
                 .padding(.leading, 4)
             }
         }

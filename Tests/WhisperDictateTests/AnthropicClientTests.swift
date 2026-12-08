@@ -92,6 +92,33 @@ import Foundation
         } catch { Issue.record("unexpected: \(error)") }
     }
 
+    @Test func stop_reason_max_tokens_maps_to_truncated_invalidResponse() async {
+        URLProtocolStub.stub(json: #"{"content":[{"type":"text","text":"Half a sen"}],"stop_reason":"max_tokens"}"#)
+        let client = AnthropicClient(apiKey: "k", session: .stubbed())
+        do {
+            _ = try await client.enhance(systemMessage: "s", userMessage: "u", model: "m")
+            Issue.record("expected throw")
+        } catch let err as EnhancementError {
+            if case .invalidResponse(let msg) = err { #expect(msg.contains("truncated")) }
+            else { Issue.record("unexpected: \(err)") }
+        } catch { Issue.record("unexpected: \(error)") }
+    }
+
+    @Test func stop_reason_end_turn_returns_text() async throws {
+        URLProtocolStub.stub(json: #"{"content":[{"type":"text","text":"Done."}],"stop_reason":"end_turn"}"#)
+        let client = AnthropicClient(apiKey: "k", session: .stubbed())
+        let out = try await client.enhance(systemMessage: "s", userMessage: "u", model: "m")
+        #expect(out == "Done.")
+    }
+
+    @Test func verify_accepts_max_tokens_stop() async {
+        // verify() asks for 1 token, so a real probe always stops on max_tokens.
+        URLProtocolStub.stub(json: #"{"content":[{"type":"text","text":"p"}],"stop_reason":"max_tokens"}"#)
+        let client = AnthropicClient(apiKey: "k", session: .stubbed())
+        let v = await client.verify()
+        #expect(v.isValid)
+    }
+
     @Test func verify_returns_valid_on_200() async {
         URLProtocolStub.stub(json: #"{"content":[{"type":"text","text":"ok"}]}"#)
         let client = AnthropicClient(apiKey: "k", session: .stubbed())

@@ -230,14 +230,47 @@ private struct RecordingWhisper {
 }
 
 @Suite struct LanguageChoiceTests {
-    @Test func shared_choices_are_polish_english_auto() {
-        #expect(Defaults.languageChoices.map(\.code) == ["pl", "en", "auto"])
+    @Test func the_table_holds_all_100_whisper_codes_alphabetically() {
+        let codes = Defaults.whisperLanguages.map(\.code)
+        #expect(codes.count == 100)
+        #expect(Set(codes).count == 100)
+        let names = Defaults.whisperLanguages.map(\.label)
+        #expect(names == names.sorted())
+        #expect(codes.contains("jw") && codes.contains("yue") && !codes.contains("jv"))
+    }
+
+    @Test func order_is_auto_then_preferred_then_the_rest_alphabetically() {
+        let choices = Defaults.languageChoices(preferred: ["de-DE", "pl-PL", "de-AT"])
+        #expect(choices.prefix(3).map(\.code) == ["auto", "de", "pl"])
+        #expect(choices.count == 101)
+        #expect(Set(choices.map(\.code)).count == choices.count)
+        let rest = choices.dropFirst(3).map(\.label)
+        #expect(rest == rest.sorted())
+    }
+
+    @Test func locale_codes_map_to_whisper_spellings_and_unsupported_ones_are_skipped() {
+        #expect(Defaults.whisperCodes(forPreferred: ["nb-NO", "jv", "fil-PH", "zh-Hans-CN", "chr", "pl"])
+                == ["no", "jw", "tl", "zh", "pl"])
     }
 
     @Test func an_unlisted_stored_code_is_appended_so_pickers_show_it() {
-        #expect(Defaults.languageChoices(including: "en").map(\.code) == ["pl", "en", "auto"])
-        let withEs = Defaults.languageChoices(including: "es")
-        #expect(withEs.map(\.code) == ["pl", "en", "auto", "es"])
-        #expect(withEs.last?.label == "ES")
+        #expect(Defaults.languageChoices(including: "en", preferred: []).count == 101)
+        let withXx = Defaults.languageChoices(including: "xx", preferred: [])
+        #expect(withXx.count == 102)
+        #expect(withXx.last?.code == "xx")
+        #expect(withXx.last?.label == "XX")
+    }
+
+    @Test func default_is_the_first_supported_preferred_language_else_auto() {
+        #expect(Defaults.defaultLanguage(preferred: ["chr-US", "fr-CA", "en-US"]) == "fr")
+        #expect(Defaults.defaultLanguage(preferred: ["chr-US"]) == "auto")
+        #expect(Defaults.defaultLanguage(preferred: []) == "auto")
+    }
+
+    @Test func launch_stores_pl_for_existing_installs_and_the_locale_default_for_new_ones() {
+        #expect(Defaults.languageToStoreAtLaunch(stored: nil, historyExists: true, preferred: ["en-US"]) == "pl")
+        #expect(Defaults.languageToStoreAtLaunch(stored: nil, historyExists: false, preferred: ["en-US"]) == "en")
+        #expect(Defaults.languageToStoreAtLaunch(stored: nil, historyExists: false, preferred: []) == "auto")
+        #expect(Defaults.languageToStoreAtLaunch(stored: "de", historyExists: true, preferred: ["en-US"]) == nil)
     }
 }

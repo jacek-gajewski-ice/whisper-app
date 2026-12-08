@@ -41,6 +41,18 @@ final class ModelDownloader: NSObject, ObservableObject, URLSessionDownloadDeleg
         }
     }
 
+    /// On a fresh install the configured model is missing (or a truncated download), so the first
+    /// finished download becomes it. Done here rather than in ModelsPanel because a download outlives the page.
+    static func selectIfConfiguredMissing(_ downloaded: URL, defaults: UserDefaults = .standard) {
+        let configured = (defaults.string(forKey: Defaults.modelPathKey) ?? Defaults.defaultModelPath).expandingTildeInPath
+        let attrs = try? FileManager.default.attributesOfItem(atPath: configured)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        guard !SetupStatus.isModelInstalled(exists: attrs != nil,
+                                            filename: URL(fileURLWithPath: configured).lastPathComponent,
+                                            sizeBytes: size) else { return }
+        defaults.set(downloaded.path, forKey: Defaults.modelPathKey)
+    }
+
     private static func filename(for task: URLSessionTask) -> String? {
         guard let desc = task.taskDescription else { return nil }
         return desc.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
@@ -101,6 +113,7 @@ final class ModelDownloader: NSObject, ObservableObject, URLSessionDownloadDeleg
             self.progress.removeValue(forKey: filename)
             if success {
                 self.failed.remove(filename)
+                Self.selectIfConfiguredMissing(dest)
                 self.completedCount += 1
             } else {
                 self.failed.insert(filename)

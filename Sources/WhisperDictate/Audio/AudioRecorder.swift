@@ -30,6 +30,10 @@ final class AudioRecorder {
            let target = CoreAudioInputSwitcher.deviceID(forUID: uid) {
             previousDefaultInput = CoreAudioInputSwitcher.currentDefaultInput
             if previousDefaultInput != target {
+                // Persisted so the next launch can put it back if we quit or crash mid-recording.
+                if let prev = previousDefaultInput, let prevUID = CoreAudioInputSwitcher.uid(forDevice: prev) {
+                    UserDefaults.standard.set(prevUID, forKey: Defaults.inputDeviceToRestoreKey)
+                }
                 CoreAudioInputSwitcher.setDefaultInput(target)
             } else {
                 previousDefaultInput = nil   // nothing to restore
@@ -97,6 +101,16 @@ final class AudioRecorder {
         if let prev = previousDefaultInput {
             CoreAudioInputSwitcher.setDefaultInput(prev)
             previousDefaultInput = nil
+            UserDefaults.standard.removeObject(forKey: Defaults.inputDeviceToRestoreKey)
         }
+    }
+
+    /// Puts back a default input that a previous run switched away from and never restored.
+    static func restoreInputLeftByPreviousRun() {
+        guard let uid = Defaults.inputDeviceToRestore else { return }
+        if let id = CoreAudioInputSwitcher.deviceID(forUID: uid) {
+            CoreAudioInputSwitcher.setDefaultInput(id)
+        }
+        UserDefaults.standard.removeObject(forKey: Defaults.inputDeviceToRestoreKey)
     }
 }

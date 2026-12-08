@@ -54,10 +54,6 @@ final class PromptStore: ObservableObject {
             selectedPromptId = PredefinedPromptIds.default
         }
         if let active = selectedPromptId {
-            // Production write: `loadOrPickSelection` reads it back on next launch.
-            Defaults.setEnhancementSelectedPromptId(active)
-            // Mirror to the injected defaults instance so tests using a
-            // non-standard UserDefaults suite see the same value.
             defaults.set(active.uuidString, forKey: Defaults.enhancementSelectedPromptIdKey)
         }
     }
@@ -66,9 +62,14 @@ final class PromptStore: ObservableObject {
 
     private func loadAndReseed() {
         var loaded: [CustomPrompt] = []
-        if let data = defaults.data(forKey: Defaults.enhancementCustomPromptsKey),
-           let decoded = try? JSONDecoder().decode([CustomPrompt].self, from: data) {
-            loaded = decoded
+        if let data = defaults.data(forKey: Defaults.enhancementCustomPromptsKey) {
+            do {
+                loaded = try JSONDecoder().decode([CustomPrompt].self, from: data)
+            } catch {
+                // Keep the user's prompts recoverable before the seeds are saved over them.
+                defaults.set(data, forKey: Defaults.enhancementUnreadablePromptsKey)
+                log.error("stored prompts failed to decode (\(error.localizedDescription, privacy: .public)); raw data copied to \(Defaults.enhancementUnreadablePromptsKey, privacy: .public)")
+            }
         }
 
         // Reseed: for each predefined seed, ensure presence and refresh

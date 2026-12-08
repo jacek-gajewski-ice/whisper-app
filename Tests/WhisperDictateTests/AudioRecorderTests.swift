@@ -30,3 +30,12 @@ import Foundation
         #expect(AudioRecorder.normalizePower(db: 5) == 1)
     }
 }
+
+@Suite struct CoreAudioInputSwitcherTests {
+    @Test func uid_round_trips_for_current_default_input() throws {
+        // Read-only; skipped on a machine with no input device.
+        guard let id = CoreAudioInputSwitcher.currentDefaultInput else { return }
+        let uid = try #require(CoreAudioInputSwitcher.uid(forDevice: id))
+        #expect(CoreAudioInputSwitcher.deviceID(forUID: uid) == id)
+    }
+}

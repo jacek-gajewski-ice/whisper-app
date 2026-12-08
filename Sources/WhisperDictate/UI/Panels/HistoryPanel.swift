@@ -7,23 +7,45 @@ struct HistoryPanel: View {
     @State private var query: String = ""
     @State private var filter: String = "All"
     @State private var selectedID: UUID?
+    @State private var confirmClear = false
 
     private var pttSymbol: String {
         let keys = shortcuts.pushToTalk.displayKeys
         return keys.isEmpty ? "?" : keys.joined()
     }
 
-    private let filters = ["All", "Today", "This week", "Polish", "English"]
+    // Language chips carry the code; only languages that occur in the history get one.
+    private var filters: [String] {
+        ["All", "Today", "This week"] + HistoryStore.topLanguages(history.records)
+    }
 
     var body: some View {
+        let chips = filters
+        let active = chips.contains(filter) ? filter : "All"
+        let groups = HistoryStore.grouped(history.filtered(query: query, chip: active))
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("History")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Color.dsText)
-                Text("Search and revisit past transcriptions. Click any row for the full text.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.dsText2)
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("History")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(Color.dsText)
+                    Text("Search and revisit past transcriptions. Click any row for the full text.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.dsText2)
+                }
+                Spacer()
+                if !history.records.isEmpty {
+                    Button("Clear all…") { confirmClear = true }
+                        .buttonStyle(.darkBordered)
+                }
+            }
+            .confirmationDialog("Delete all transcriptions?", isPresented: $confirmClear) {
+                Button("Delete \(history.records.count) transcriptions", role: .destructive) {
+                    selectedID = nil
+                    history.clearAll()
+                }
+            } message: {
+                Text("This cannot be undone.")
             }
 
             HStack(spacing: 8) {
@@ -47,37 +69,42 @@ struct HistoryPanel: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-                ForEach(filters, id: \.self) { f in
-                    DSChip(label: f, active: filter == f) { filter = f }
+                // A language chip disappears when its last record is deleted; its filter must not linger unseen.
+                ForEach(chips, id: \.self) { f in
+                    DSChip(label: Defaults.languageName(f) ?? f, active: active == f) { filter = f }
                 }
             }
 
             if history.records.isEmpty {
                 emptyState
-            } else if filteredGroups.isEmpty {
+            } else if groups.isEmpty {
                 Text("No transcriptions match the current filters.")
                     .font(.system(size: 12))
                     .foregroundStyle(Color.dsText3)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32)
             } else {
-                ForEach(filteredGroups) { group in
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(group.name)
-                            .font(.system(size: 10, weight: .semibold))
-                            .tracking(1.2)
-                            .textCase(.uppercase)
-                            .foregroundStyle(Color.dsText3)
-                            .padding(.vertical, 8)
-                            .padding(.horizontal, 4)
-
-                        ForEach(group.records) { row in
-                            HistoryRow(row: row, selected: selectedID == row.id) {
-                                selectedID = (selectedID == row.id) ? nil : row.id
-                            } onDelete: {
-                                if selectedID == row.id { selectedID = nil }
-                                history.delete(row)
+                // Sections keep rows lazy too; a VStack per group would build all of its rows.
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(groups) { group in
+                        Section {
+                            ForEach(group.records) { row in
+                                HistoryRow(row: row, selected: selectedID == row.id) {
+                                    selectedID = (selectedID == row.id) ? nil : row.id
+                                } onDelete: {
+                                    if selectedID == row.id { selectedID = nil }
+                                    history.delete(row)
+                                }
                             }
+                        } header: {
+                            Text(group.name)
+                                .font(.system(size: 10, weight: .semibold))
+                                .tracking(1.2)
+                                .textCase(.uppercase)
+                                .foregroundStyle(Color.dsText3)
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 4)
+                                .padding(.top, group.id == groups.first?.id ? 0 : 14)
                         }
                     }
                 }
@@ -88,10 +115,6 @@ struct HistoryPanel: View {
                 HistoryDetail(row: detail)
             }
         }
-    }
-
-    private var filteredGroups: [HistoryGroupReal] {
-        HistoryStore.grouped(history.filtered(query: query, chip: filter))
     }
 
     private var emptyState: some View {
@@ -149,8 +172,8 @@ private struct HistoryRow: View {
 
                 if hover || selected {
                     HStack(spacing: 4) {
-                        IconButton(symbol: "doc.on.doc") { copy(row.displayText) }
-                        IconButton(symbol: "trash", danger: true) { onDelete() }
+                        IconButton(symbol: "doc.on.doc", label: "Copy transcript") { copy(row.displayText) }
+                        IconButton(symbol: "trash", label: "Delete transcript", danger: true) { onDelete() }
                     }
                 } else {
                     HStack(spacing: 4) { Color.clear.frame(width: 64, height: 24) }

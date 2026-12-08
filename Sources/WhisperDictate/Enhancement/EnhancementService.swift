@@ -33,7 +33,7 @@ final class EnhancementService: ObservableObject {
     }
 
     /// Concatenate the prompt's system text with optional context blocks.
-    /// `language` is an ISO-ish code ("pl", "en", "auto"); when "pl" or "en"
+    /// `language` is a whisper code ("pl", "en", "auto"); for any fixed language
     /// a hard language lock is appended last so the model can't drift into
     /// another language regardless of the prompt's "respond in same language"
     /// rule (small instruction-tuned models leak English when the system
@@ -78,8 +78,12 @@ final class EnhancementService: ObservableObject {
                 + "(e.g. code comments in English), that rule wins."
         case "en":
             return "\n\nLANGUAGE: The user is dictating in English. Your output MUST be in English."
-        default:
+        case "auto", nil:
             return nil
+        case let code?:
+            guard let name = Defaults.languageName(code) else { return nil }
+            return "\n\nLANGUAGE: The user is dictating in \(name). Your output MUST be in \(name) — "
+                + "do not translate or switch languages."
         }
     }
 

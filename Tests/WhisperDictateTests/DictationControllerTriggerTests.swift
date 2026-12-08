@@ -57,4 +57,20 @@ import Foundation
         let controller = DictationController()
         #expect(controller.promptStore.activePrompt != nil)
     }
+
+    // Only a recording the long-hold started may be discarded; from idle there is nothing to undo.
+    @Test func chord_after_hold_from_idle_is_a_no_op() {
+        let controller = DictationController()
+        controller.handlePttChordAfterHold()
+        #expect(controller.state == .idle)
+    }
+
+    // captureOnKeyDown is off by default, so press began/aborted must not touch state.
+    @Test func press_began_and_aborted_with_setting_off_are_no_ops() {
+        let controller = DictationController()
+        controller.handlePttPressBegan()
+        controller.handlePttPressAborted()
+        #expect(controller.state == .idle)
+        #expect(controller.recordingStart == nil)
+    }
 }

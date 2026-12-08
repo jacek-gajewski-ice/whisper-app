@@ -96,7 +96,7 @@ struct DictionaryPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 4) {
-                IconButton(symbol: "trash", danger: true) { store.remove(rule) }
+                IconButton(symbol: "trash", label: "Delete rule", danger: true) { store.remove(rule) }
             }
             .opacity(hoverRule == rule.id ? 1 : 0)
         }

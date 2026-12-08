@@ -128,6 +128,8 @@ struct AIProvidersPanel: View {
                         if cliArgs.indices.contains(idx) { cliArgs.remove(at: idx) }
                     } label: { Image(systemName: "minus.circle") }
                     .buttonStyle(.plain)
+                    .help("Remove argument")
+                    .accessibilityLabel("Remove argument \(idx + 1)")
                 }
             }
             HStack {
@@ -166,7 +168,7 @@ struct AIProvidersPanel: View {
         if !models.isEmpty {
             HStack {
                 Text("Model").dsSmallCaps()
-                Picker("", selection: $modelText) {
+                Picker("Model", selection: $modelText) {
                     ForEach(models, id: \.self) { Text($0).tag($0) }
                 }
                 .labelsHidden()

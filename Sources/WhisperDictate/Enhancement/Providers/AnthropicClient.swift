@@ -20,7 +20,7 @@ struct AnthropicClient: EnhancementProvider {
         do {
             _ = try await enhance(systemMessage: "ping", userMessage: "ping",
                                   model: EnhancementProviderKind.anthropic.defaultModel,
-                                  maxTokens: 1)
+                                  maxTokens: 1, acceptTruncated: true)
             return (true, nil)
         } catch {
             return (false, (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
@@ -29,9 +29,9 @@ struct AnthropicClient: EnhancementProvider {
 
     // Internal implementation that accepts an explicit token budget.
     // The protocol-satisfying overload above defaults to 4096;
-    // verify() passes 1 to keep the probe cheap.
+    // verify() passes 1 to keep the probe cheap, so it must accept a truncated reply.
     func enhance(systemMessage: String, userMessage: String,
-                 model: String, maxTokens: Int) async throws -> String {
+                 model: String, maxTokens: Int, acceptTruncated: Bool = false) async throws -> String {
         guard !apiKey.isEmpty else {
             throw EnhancementError.notConfigured("Anthropic API key missing")
         }
@@ -65,6 +65,9 @@ struct AnthropicClient: EnhancementProvider {
             .joined()
         guard !text.isEmpty else {
             throw EnhancementError.invalidResponse("no text blocks in response")
+        }
+        if !acceptTruncated, json["stop_reason"] as? String == "max_tokens" {
+            throw EnhancementError.invalidResponse("output was truncated at the \(maxTokens)-token limit")
         }
         return text
     }

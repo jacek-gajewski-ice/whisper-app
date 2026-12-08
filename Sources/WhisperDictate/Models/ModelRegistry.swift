@@ -143,6 +143,13 @@ enum ModelRegistry {
         return lower.hasPrefix("ggml-silero-") && lower.hasSuffix(".bin")
     }
 
+    /// The Silero VAD model whisper-cli should use: the last `ggml-silero-*.bin` in `directory` by name.
+    static func vadModel(in directory: URL) -> URL? {
+        let contents = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return contents.filter { isVADFile($0.lastPathComponent) }
+            .max { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
     // Catalog sizes are approximate, but real files sit within ~0.1% of them; a truncated download falls far below.
     static let incompleteSizeRatio = 0.9
 

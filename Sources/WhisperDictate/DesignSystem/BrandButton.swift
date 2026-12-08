@@ -43,6 +43,8 @@ extension ButtonStyle where Self == BorderedDarkButtonStyle {
 /// Compact 24×24 square icon button — `.icon-btn` in the mockup.
 struct IconButton: View {
     let symbol: String
+    // Spoken by VoiceOver and shown as the tooltip; the symbol alone says nothing.
+    let label: String
     var danger: Bool = false
     var action: () -> Void
 
@@ -60,11 +62,15 @@ struct IconButton: View {
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
         .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
 /// Toggle styled to match the gradient violet pill switch in the mockup.
 struct DSToggle: View {
+    // The row title next to the switch; a bare Button would be read as an unnamed button.
+    let label: String
     @Binding var isOn: Bool
 
     var body: some View {
@@ -84,6 +90,9 @@ struct DSToggle: View {
             .animation(.easeInOut(duration: 0.18), value: isOn)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityAddTraits(.isToggle)
     }
 }
 

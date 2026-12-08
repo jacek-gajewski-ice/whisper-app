@@ -13,6 +13,12 @@ struct MenuBarView: View {
         Text(controller.state.description)
             .font(.system(.body, design: .rounded))
 
+        if let notice = visibleNotice {
+            Text(notice)
+                .font(.caption)
+                .lineLimit(1)
+        }
+
         Text("Hold \(pttSymbol) to dictate")
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -53,6 +59,12 @@ struct MenuBarView: View {
             NSApp.terminate(nil)
         }
         .keyboardShortcut("q", modifiers: .command)
+    }
+
+    // The error state already shows its own message in the status line.
+    private var visibleNotice: String? {
+        if case .error = controller.state { return nil }
+        return controller.lastNotice
     }
 
     private func snippet(_ s: String) -> String {

@@ -93,6 +93,20 @@ import Testing
         #expect(!sys.contains("LANGUAGE:"))
     }
 
+    @Test func other_fixed_languages_get_the_generic_lock() {
+        let sys = EnhancementService.buildSystemMessage(
+            prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: [], language: "de")
+        #expect(sys.contains("LANGUAGE: The user is dictating in German."))
+        #expect(sys.contains("MUST be in German"))
+        #expect(sys.contains("do not translate or switch languages."))
+    }
+
+    @Test func no_language_lock_for_a_code_whisper_does_not_know() {
+        let sys = EnhancementService.buildSystemMessage(
+            prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: [], language: "xx")
+        #expect(!sys.contains("LANGUAGE:"))
+    }
+
     @Test func no_language_lock_when_language_is_nil() {
         let sys = EnhancementService.buildSystemMessage(
             prompt: prompt, selectedText: nil, clipboardText: nil, dictionaryRules: [])

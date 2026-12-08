@@ -3,15 +3,9 @@ import AppKit
 import UniformTypeIdentifiers
 
 struct TranscribePanel: View {
-    @State private var pickedFile: URL?
-    @State private var transcribing = false
-    @State private var resultText: String = ""
-    @State private var errorText: String?
+    @EnvironmentObject private var job: FileTranscription
 
-    // Per-file choice; dictation's global language stays untouched.
-    @State private var language = Defaults.language
-
-    private let transcriber = Transcriber()
+    private var transcribing: Bool { job.phase == .running }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -26,15 +20,18 @@ struct TranscribePanel: View {
 
             HStack(alignment: .top, spacing: 14) {
                 VStack(spacing: 12) {
-                    if let url = pickedFile {
+                    if let url = job.file {
                         miniPlayer(url: url)
                     } else {
                         dropZone
                     }
-                    if !resultText.isEmpty {
-                        resultPanel
-                    } else if let err = errorText {
+                    switch job.phase {
+                    case .finished(let text) where !text.isEmpty:
+                        resultPanel(text)
+                    case .failed(let err):
                         errorPanel(err)
+                    default:
+                        EmptyView()
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -43,6 +40,8 @@ struct TranscribePanel: View {
                     .frame(width: 220)
             }
         }
+        // With no file picked, follow the dictation language as each visit used to.
+        .onAppear { if job.file == nil { job.language = Defaults.language } }
     }
 
     // MARK: - Drop zone
@@ -58,7 +57,7 @@ struct TranscribePanel: View {
                         .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(Color.dsAccentLilac)
                 }
-                Text("Drop audio or video files here")
+                Text("Drop an audio or video file here")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color.dsText)
                 Text("— OR —")
@@ -66,7 +65,7 @@ struct TranscribePanel: View {
                     .tracking(1)
                     .foregroundStyle(Color.dsText3)
                     .padding(.vertical, 2)
-                Text("Choose Files")
+                Text("Choose File")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 13)
@@ -88,7 +87,7 @@ struct TranscribePanel: View {
         .buttonStyle(.plain)
         .dropDestination(for: URL.self) { urls, _ in
             guard urls.count == 1, let url = urls.first, Transcriber.isSupported(url) else { return false }
-            select(url)
+            job.select(url)
             return true
         }
     }
@@ -124,7 +123,7 @@ struct TranscribePanel: View {
                     .monospacedDigit()
                     .foregroundStyle(Color.dsText3)
             }
-            Button(action: { transcribe(url: url) }) {
+            Button(action: job.start) {
                 if transcribing {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
@@ -137,21 +136,38 @@ struct TranscribePanel: View {
             .buttonStyle(.brand)
             .disabled(transcribing)
 
-            Button(action: { pickedFile = nil; resultText = ""; errorText = nil }) {
+            if transcribing {
+                Button("Cancel", action: job.cancel)
+                    .buttonStyle(.darkBordered)
+            }
+
+            Button(action: job.clear) {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
             }
             .buttonStyle(.darkBordered)
+            .help("Remove file")
+            .accessibilityLabel("Remove file")
         }
         .padding(14)
         .panelStyle()
     }
 
-    private var resultPanel: some View {
+    private func resultPanel(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Transcript")
-                .dsSmallCaps()
-            Text(resultText)
+            HStack {
+                Text("Transcript")
+                    .dsSmallCaps()
+                Spacer()
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                .buttonStyle(.darkBordered)
+                Button("Save…") { save(text) }
+                    .buttonStyle(.darkBordered)
+            }
+            Text(text)
                 .font(.system(size: 12))
                 .foregroundStyle(Color.dsText)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -207,12 +223,12 @@ struct TranscribePanel: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Language").dsSmallCaps()
             Menu {
-                ForEach(Defaults.languageChoices(including: language), id: \.code) { choice in
-                    Button(choice.label) { language = choice.code }
+                ForEach(Defaults.languageChoices(including: job.language), id: \.code) { choice in
+                    Button(choice.label) { job.language = choice.code }
                 }
             } label: {
                 HStack {
-                    Text(Defaults.languageChoices(including: language).first { $0.code == language }?.label ?? language)
+                    Text(Defaults.languageChoices(including: job.language).first { $0.code == job.language }?.label ?? job.language)
                         .font(.system(size: 12))
                         .foregroundStyle(Color.dsText)
                     Spacer()
@@ -245,35 +261,19 @@ struct TranscribePanel: View {
         panel.canChooseDirectories = false
         panel.allowedContentTypes = Transcriber.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK, let url = panel.url {
-            select(url)
+            job.select(url)
         }
     }
 
-    private func select(_ url: URL) {
-        pickedFile = url
-        resultText = ""
-        errorText = nil
-    }
-
-    private func transcribe(url: URL) {
-        transcribing = true
-        resultText = ""
-        errorText = nil
-        var settings = TranscriberSettings.fromDefaults()
-        settings.language = language
-        Task {
-            do {
-                let text = try await transcriber.transcribe(wav: url, settings: settings)
-                await MainActor.run {
-                    resultText = text
-                    transcribing = false
-                }
-            } catch {
-                await MainActor.run {
-                    errorText = error.localizedDescription
-                    transcribing = false
-                }
-            }
+    private func save(_ text: String) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = (job.file?.deletingPathExtension().lastPathComponent ?? "Transcript") + ".txt"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            NSAlert(error: error).runModal()
         }
     }
 }

@@ -4,13 +4,16 @@ import AppKit
 /// Closes the dashboard SwiftUI auto-opens on launch so the app behaves as a
 /// pure menu-bar agent. Combined with `LSUIElement=YES` in Info.plist this
 /// keeps the Dock and ⌘-Tab clean. The user reopens the dashboard on demand
-/// from the menu-bar dropdown.
+/// from the menu-bar dropdown. While setup is incomplete the dashboard stays
+/// open in front, so a new user sees the "Finish setup" checklist first.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         DispatchQueue.main.async {
+            let keepOpen = !SetupStatus.current().isComplete
             for window in NSApp.windows where window.canBecomeMain {
-                window.close()
+                if keepOpen { window.makeKeyAndOrderFront(nil) } else { window.close() }
             }
+            if keepOpen { NSApp.activate(ignoringOtherApps: true) }
         }
     }
 }
@@ -23,6 +26,12 @@ struct WhisperDictateApp: App {
     @StateObject private var shortcutBindings = ShortcutBindings()
     @StateObject private var router = Router()
     @StateObject private var modelDownloader = ModelDownloader()
+    @StateObject private var fileTranscription = FileTranscription()
+
+    // Runs before any StateObject is built, so FileTranscription and the pickers read the stored code.
+    init() {
+        Defaults.storeLanguageAtLaunchIfUnset()
+    }
 
     var body: some Scene {
         // Primary window: redesigned dashboard with sidebar + per-page detail.
@@ -37,6 +46,7 @@ struct WhisperDictateApp: App {
                 .environmentObject(controller.enhancementService)
                 .environmentObject(router)
                 .environmentObject(modelDownloader)
+                .environmentObject(fileTranscription)
                 .frame(minWidth: 960, minHeight: 640)
         }
         .defaultSize(width: 1080, height: 720)
@@ -54,6 +64,7 @@ struct WhisperDictateApp: App {
                 .environmentObject(shortcutBindings)
         } label: {
             Image(systemName: controller.state.menuBarSymbol)
+                .accessibilityLabel("WhisperDictate, \(controller.state.description)")
         }
         .menuBarExtraStyle(.menu)
     }

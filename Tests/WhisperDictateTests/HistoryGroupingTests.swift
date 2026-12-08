@@ -70,4 +70,30 @@ import Foundation
             HistoryGroupReal(name: "Today", records: [t1, t2]),
         ])
     }
+
+    @Test func same_month_and_day_in_different_years_are_separate_groups_named_with_their_year() {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d, yyyy"
+        f.timeZone = Self.calendar.timeZone
+        let thisYear = Self.record(Self.date(2026, 1, 5, 12, 0))
+        let lastYear = Self.record(Self.date(2025, 1, 5, 12, 0))
+        let groups = Self.group([thisYear, lastYear])
+
+        #expect(groups.count == 2)
+        #expect(groups.first?.records == [thisYear])
+        #expect(groups.first?.name.contains("2026") == false)
+        #expect(groups.last == HistoryGroupReal(name: f.string(from: Self.date(2025, 1, 5, 12, 0)), records: [lastYear]))
+    }
+
+    @Test func zero_retention_keeps_everything() {
+        let old = Self.record(Self.date(2000, 1, 1, 0, 0))
+        #expect(HistoryStore.pruned([old], retentionDays: 0, now: Self.now) == [old])
+    }
+
+    @Test func retention_drops_records_older_than_the_limit() {
+        let inside = Self.record(Self.now.addingTimeInterval(-30 * 86_400 + 1))
+        let edge = Self.record(Self.now.addingTimeInterval(-30 * 86_400))
+        let outside = Self.record(Self.now.addingTimeInterval(-30 * 86_400 - 1))
+        #expect(HistoryStore.pruned([inside, edge, outside], retentionDays: 30, now: Self.now) == [inside, edge])
+    }
 }

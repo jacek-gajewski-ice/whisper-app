@@ -77,7 +77,7 @@ struct EnhancementPanel: View {
                     .foregroundStyle(Color.dsText3)
             }
             Spacer()
-            DSToggle(isOn: $enhance)
+            DSToggle(label: "Auto-enhance every transcription", isOn: $enhance)
         }
     }
 
@@ -92,7 +92,7 @@ struct EnhancementPanel: View {
                     .foregroundStyle(Color.dsText3)
             }
             Spacer()
-            Picker("", selection: $language) {
+            Picker("Language", selection: $language) {
                 ForEach(Defaults.languageChoices(including: language), id: \.code) { choice in
                     Text(choice.label).tag(choice.code)
                 }
@@ -177,7 +177,7 @@ struct EnhancementPanel: View {
                     .foregroundStyle(Color.dsText3)
             }
             Spacer()
-            DSToggle(isOn: isOn)
+            DSToggle(label: title, isOn: isOn)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -319,6 +319,11 @@ private struct PromptRow: View {
                     .foregroundStyle(Color.dsText3)
                     .lineLimit(1)
             }
+            // The row is tapped, not a Button; the edit/reset/delete buttons stay separate elements.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(prompt.title) prompt")
+            .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { onActivate() }
             Spacer()
             if isActive {
                 Image(systemName: "checkmark.circle.fill")
@@ -326,11 +331,14 @@ private struct PromptRow: View {
             }
             if hover || isActive {
                 Button { onEdit() } label: { Image(systemName: "pencil") }.buttonStyle(.plain)
+                    .help("Edit prompt").accessibilityLabel("Edit \(prompt.title)")
                 if let r = onReset {
                     Button { r() } label: { Image(systemName: "arrow.counterclockwise") }.buttonStyle(.plain)
+                        .help("Reset to default").accessibilityLabel("Reset \(prompt.title) to default")
                 }
                 if let d = onDelete {
                     Button { d() } label: { Image(systemName: "trash") }.buttonStyle(.plain)
+                        .help("Delete prompt").accessibilityLabel("Delete \(prompt.title)")
                 }
             }
         }

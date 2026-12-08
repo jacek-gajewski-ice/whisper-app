@@ -38,6 +38,8 @@ final class DictationController: ObservableObject {
     @Published private(set) var state: State = .idle
     @Published private(set) var lastTranscript: String = ""
     @Published private(set) var lastRawTranscript: String = ""
+    // Last notify() message, kept on screen because a beep alone does not say what went wrong.
+    @Published private(set) var lastNotice: String?
 
     private let recorder = AudioRecorder()
     private let transcriber = Transcriber()
@@ -51,6 +53,10 @@ final class DictationController: ObservableObject {
     // Not @Published: always set before `state` flips to `.recording`, whose publish re-renders readers.
     private(set) var recordingStart: Date?
     private var levelTimer: DispatchSourceTimer?
+    // True only while the running recording was started by a push-to-talk long-hold.
+    private var pttStartedRecording = false
+    // Key-down time of a silent capture (captureOnKeyDown) not yet promoted to a recording.
+    private var silentCaptureStart: Date?
 
     let enhancementService = EnhancementService()
     let promptStore = PromptStore()
@@ -58,6 +64,7 @@ final class DictationController: ObservableObject {
     private var enhancementTask: Task<Void, Never>?
     // Set only while whisper-cli runs; cleared before enhancement starts, so cancel() can tell the phases apart.
     private var transcriptionTask: Task<Void, Never>?
+    private var terminateObserver: NSObjectProtocol?
 
     private var recordingURL: URL {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -67,8 +74,22 @@ final class DictationController: ObservableObject {
     }
 
     init() {
+        AudioRecorder.restoreInputLeftByPreviousRun()
+        // stop() puts the system default input back, for a recording or a silent capture alike.
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.recorder.stop()
+                // The last dictation's history write may still be queued.
+                self?.history.waitForPendingWrites()
+            }
+        }
         pttMonitor.onLongHold = { [weak self] in self?.handlePttTrigger(.longHold) }
         pttMonitor.onQuickTap = { [weak self] in self?.handlePttTrigger(.quickTap) }
+        pttMonitor.onChordAfterHold = { [weak self] in self?.handlePttChordAfterHold() }
+        pttMonitor.onPressBegan = { [weak self] in self?.handlePttPressBegan() }
+        pttMonitor.onPressAborted = { [weak self] in self?.handlePttPressAborted() }
         pttMonitor.start()
         let mgr = ShortcutManager(controller: self)
         mgr.start()
@@ -94,7 +115,11 @@ final class DictationController: ObservableObject {
     func handlePttTrigger(_ kind: TriggerKind) {
         switch (state, kind) {
         case (.idle, .longHold), (.error, .longHold):
-            startRecording()
+            if silentCaptureStart != nil {
+                promoteSilentCapture()
+            } else {
+                startRecording(fromPtt: true)
+            }
         case (.idle, .quickTap), (.error, .quickTap):
             log.info("PTT quick-tap from idle ignored")
         case (.recording, _):
@@ -104,7 +129,69 @@ final class DictationController: ObservableObject {
         }
     }
 
-    private func startRecording() {
+    /// A click, key or scroll right after the long-hold means the hold was
+    /// part of a chord (⌥-click, ⌥-drag): discard the recording it started.
+    func handlePttChordAfterHold() {
+        guard pttStartedRecording, case .recording = state else { return }
+        log.info("recording discarded: chord after long-hold")
+        cancel()
+    }
+
+    /// captureOnKeyDown: record from key-down so speech in the hold window is
+    /// kept. Silent until the long-hold promotes it; never prompts for the mic.
+    func handlePttPressBegan() {
+        guard Defaults.captureOnKeyDown, silentCaptureStart == nil else { return }
+        switch state {
+        case .idle, .error: break
+        case .recording, .transcribing: return
+        }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        // The long-hold reports what is missing; key-down just stays off the mic.
+        guard dictationBlocker() == nil else { return }
+        let started = Date()
+        let uid = Defaults.audioInputDevice
+        do {
+            try recorder.start(writingTo: recordingURL, deviceUID: uid.isEmpty ? nil : uid)
+            silentCaptureStart = started
+        } catch {
+            log.error("silent capture failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func handlePttPressAborted() {
+        discardSilentCapture()
+    }
+
+    private func discardSilentCapture() {
+        guard silentCaptureStart != nil else { return }
+        recorder.stop()
+        try? FileManager.default.removeItem(at: recordingURL)
+        silentCaptureStart = nil
+    }
+
+    private func promoteSilentCapture() {
+        recordingStart = silentCaptureStart
+        silentCaptureStart = nil
+        pttStartedRecording = true
+        lastNotice = nil
+        state = .recording
+        startLevelMetering()
+        log.info("recording (promoted from key-down capture)")
+        playSound(named: "Tink")
+        performHaptic()
+    }
+
+    private func dictationBlocker() -> String? {
+        SetupStatus.current().dictationBlocker(modelPath: Defaults.modelPath, whisperCliPath: Defaults.whisperCliPath)
+    }
+
+    private func startRecording(fromPtt: Bool = false) {
+        // Recording without a model or whisper-cli would only end in a failed transcription.
+        if let blocker = dictationBlocker() {
+            state = .error(blocker)
+            notify(title: "Setup incomplete", body: blocker)
+            return
+        }
         // AVAudioEngine doesn't reliably trigger the TCC mic prompt for ad-hoc-
         // signed apps; AVCaptureDevice.requestAccess does. Resume on main.
         ensureMicrophoneAccess { [weak self] granted in
@@ -116,16 +203,20 @@ final class DictationController: ObservableObject {
                 self.notify(title: "Microphone blocked", body: msg)
                 return
             }
-            self.beginCapture()
+            self.beginCapture(fromPtt: fromPtt)
         }
     }
 
-    private func beginCapture() {
+    private func beginCapture(fromPtt: Bool) {
+        // A second recorder.start would leak the first and lose the input device to restore.
+        discardSilentCapture()
         let url = recordingURL
         do {
             let uid = Defaults.audioInputDevice
             try recorder.start(writingTo: url, deviceUID: uid.isEmpty ? nil : uid)
             recordingStart = Date()
+            pttStartedRecording = fromPtt
+            lastNotice = nil
             state = .recording
             startLevelMetering()
             log.info("recording -> \(url.path, privacy: .public)")
@@ -153,7 +244,16 @@ final class DictationController: ObservableObject {
         }
     }
 
+    // Whisper invents text for near-empty audio, so shorter recordings are discarded.
+    static let minimumRecordingDuration: TimeInterval = 0.3
+
     private func stopAndTranscribe() {
+        if let started = recordingStart, Date().timeIntervalSince(started) < Self.minimumRecordingDuration {
+            log.info("recording shorter than \(Self.minimumRecordingDuration)s discarded")
+            cancel()
+            return
+        }
+        pttStartedRecording = false
         stopLevelMetering()
         recorder.stop()
         state = .transcribing
@@ -171,7 +271,8 @@ final class DictationController: ObservableObject {
                     // cancel() already reset state and cleared the handle; a newer recording may own them now.
                     guard !Task.isCancelled else { return }
                     self.transcriptionTask = nil
-                    self.lastRawTranscript = raw
+                    // A silent take must not wipe what re-paste and re-enhance work from.
+                    if !raw.isEmpty { self.lastRawTranscript = raw }
                     self.log.info("transcribed (\(raw.count) chars)")
                     self.runEnhancementOrPaste(raw: raw, start: started, stop: stopped)
                 }
@@ -191,7 +292,6 @@ final class DictationController: ObservableObject {
     /// writes a history row and pastes the final text.
     private func runEnhancementOrPaste(raw: String, start: Date?, stop: Date) {
         guard !raw.isEmpty else {
-            self.lastTranscript = ""
             self.state = .idle
             self.handleResult("")
             return
@@ -252,30 +352,14 @@ final class DictationController: ObservableObject {
     ) {
         self.lastTranscript = result.enhancedText
         self.state = .idle
-        let words = raw.split(whereSeparator: { $0.isWhitespace }).count
-        let duration = start.map { stop.timeIntervalSince($0) } ?? 0
-        let modelName = URL(fileURLWithPath: Defaults.modelPath).lastPathComponent
-        let record = HistoryRecord(
-            timestamp: start ?? stop,
-            text: raw,
-            words: words,
-            durationSec: max(0, duration),
-            modelName: modelName,
-            language: Defaults.language,
-            enhancedText: result.enhancedText,
-            promptName: result.promptName,
-            provider: result.provider.displayName,
-            enhancementModel: result.modelName,
-            enhancementDurationSec: result.durationSec
-        )
-        history.append(record)
+        appendHistory(raw: raw, start: start, stop: stop, enhancement: result)
         handleResult(result.enhancedText)
     }
 
     private func finishWithRaw(raw: String, start: Date?, stop: Date) {
         self.lastTranscript = raw
         self.state = .idle
-        recordHistory(text: raw, start: start, stop: stop)
+        appendHistory(raw: raw, start: start, stop: stop, enhancement: nil)
         handleResult(raw)
     }
 
@@ -337,25 +421,13 @@ final class DictationController: ObservableObject {
                 } else {
                     // History was cleared or the top row is unrelated to
                     // the cached raw transcript; append a new row rather
-                    // than corrupt an existing one.
-                    let words = raw.split(whereSeparator: { $0.isWhitespace }).count
-                    let modelName = URL(fileURLWithPath: Defaults.modelPath).lastPathComponent
-                    let record = HistoryRecord(
-                        timestamp: Date(),
-                        text: raw,
-                        words: words,
-                        durationSec: 0,
-                        modelName: modelName,
-                        language: Defaults.language,
-                        enhancedText: result.enhancedText,
-                        promptName: result.promptName,
-                        provider: result.provider.displayName,
-                        enhancementModel: result.modelName,
-                        enhancementDurationSec: result.durationSec
-                    )
-                    self.history.append(record)
+                    // than corrupt an existing one. No start: stamped now, duration 0.
+                    self.appendHistory(raw: raw, start: nil, stop: Date(), enhancement: result)
                 }
                 self.handleResult(result.enhancedText)
+            } catch let err as EnhancementError where err == .cancelled {
+                self.state = .idle
+                self.log.info("re-enhance cancelled")
             } catch {
                 self.state = .idle
                 self.log.error("re-enhance failed: \(error.localizedDescription, privacy: .public)")
@@ -371,6 +443,7 @@ final class DictationController: ObservableObject {
     /// it — after dictation the raw transcript is then pasted.
     func cancel() {
         if case .recording = state {
+            pttStartedRecording = false
             stopLevelMetering()
             recorder.stop()
             try? FileManager.default.removeItem(at: recordingURL)
@@ -406,17 +479,21 @@ final class DictationController: ObservableObject {
         handleResult(lastTranscript)
     }
 
-    private func recordHistory(text: String, start: Date?, stop: Date) {
-        let words = text.split(whereSeparator: { $0.isWhitespace }).count
+    private func appendHistory(raw: String, start: Date?, stop: Date, enhancement: EnhancementResult?) {
+        let words = raw.split(whereSeparator: { $0.isWhitespace }).count
         let duration = start.map { stop.timeIntervalSince($0) } ?? 0
-        let modelName = URL(fileURLWithPath: Defaults.modelPath).lastPathComponent
         let record = HistoryRecord(
             timestamp: start ?? stop,
-            text: text,
+            text: raw,
             words: words,
             durationSec: max(0, duration),
-            modelName: modelName,
-            language: Defaults.language
+            modelName: URL(fileURLWithPath: Defaults.modelPath).lastPathComponent,
+            language: Defaults.language,
+            enhancedText: enhancement?.enhancedText,
+            promptName: enhancement?.promptName,
+            provider: enhancement?.provider.displayName,
+            enhancementModel: enhancement?.modelName,
+            enhancementDurationSec: enhancement?.durationSec
         )
         history.append(record)
     }
@@ -454,6 +531,7 @@ final class DictationController: ObservableObject {
     /// signal without pulling in UserNotifications auth-prompt plumbing.
     private func notify(title: String, body: String) {
         log.error("\(title, privacy: .public): \(body, privacy: .public)")
+        lastNotice = "\(title): \(body)"
         NSSound(named: "Basso")?.play()
     }
 

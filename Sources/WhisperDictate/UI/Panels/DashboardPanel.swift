@@ -5,6 +5,9 @@ struct DashboardPanel: View {
     @EnvironmentObject var router: Router
     @EnvironmentObject var history: HistoryStore
     @EnvironmentObject var shortcuts: ShortcutBindings
+    @EnvironmentObject private var downloader: ModelDownloader
+
+    @State private var setup = SetupStatus.current()
 
     private var stats: WeeklyStats { StatsService.weekly(records: history.records) }
     private func spark(_ metric: StatsService.DailyMetric) -> [Double] {
@@ -18,6 +21,10 @@ struct DashboardPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if !setup.isComplete {
+                setupCard
+            }
+
             HeroCard(stats: stats, hasData: hasData, pttSymbol: pttSymbol)
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
@@ -52,6 +59,48 @@ struct DashboardPanel: View {
             }
             .padding(.top, 8)
         }
+        // Grants are made in System Settings, so re-check whenever the user comes back.
+        .onAppear { setup = SetupStatus.current() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            setup = SetupStatus.current()
+        }
+        .onChange(of: downloader.completedCount) { setup = SetupStatus.current() }
+    }
+
+    private var setupCard: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Finish setup")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.dsText)
+                Spacer()
+                Button {
+                    setup = SetupStatus.current()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 11))
+                        Text("Refresh")
+                    }
+                }
+                .buttonStyle(.darkBordered)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            ForEach(setup.missing, id: \.self) { item in
+                DSHairline()
+                HStack(spacing: 12) {
+                    Text(item.title)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.dsText)
+                    Spacer()
+                    Button("Open \(item.route.title)") { router.current = item.route }
+                        .buttonStyle(.darkBordered)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+        }
+        .panelStyle(stroke: Color.dsAmber.opacity(0.4))
     }
 
     private var recentTranscriptions: some View {
@@ -85,7 +134,7 @@ struct DashboardPanel: View {
                             .font(.system(size: 10))
                             .monospacedDigit()
                             .foregroundStyle(Color.dsText3)
-                        IconButton(symbol: "doc.on.doc") {
+                        IconButton(symbol: "doc.on.doc", label: "Copy transcript") {
                             copyToClipboard(row.displayText)
                         }
                     }

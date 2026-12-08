@@ -8,6 +8,9 @@ WhisperDictate.app/
 *.zip
 AppIcon.icns
 
+# whisper.cpp source and build (scripts/build-whisper.sh)
+.whisper/
+
 # macOS
 .DS_Store
 

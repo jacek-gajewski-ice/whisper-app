@@ -21,8 +21,8 @@ import AppKit
     private static let optionDown: UInt = NSEvent.ModifierFlags.option.rawValue
     private static let allUp: UInt = 0
 
-    private func makeMonitor(threshold: TimeInterval = 0.05) -> PushToTalkMonitor {
-        let m = PushToTalkMonitor(holdThreshold: threshold)
+    private func makeMonitor(threshold: TimeInterval = 0.05, chordGrace: TimeInterval = 0.1) -> PushToTalkMonitor {
+        let m = PushToTalkMonitor(holdThreshold: threshold, chordGrace: chordGrace)
         m._testSetBinding(Self.optionBinding())
         return m
     }
@@ -219,5 +219,112 @@ import AppKit
         try await Task.sleep(nanoseconds: 120_000_000)
 
         #expect(longCount == 0)
+    }
+
+    @Test func chord_within_grace_after_long_hold_fires_once() async throws {
+        let monitor = makeMonitor(threshold: 0.05, chordGrace: 0.2)
+        var chordCount = 0
+        var abortCount = 0
+        monitor.onChordAfterHold = { chordCount += 1 }
+        monitor.onPressAborted = { abortCount += 1 }
+
+        monitor.handleFlags(rawFlags: Self.optionDown)
+        try await Task.sleep(nanoseconds: 100_000_000)  // long-hold fired 50 ms ago
+        monitor._testMarkDirty()
+        monitor._testMarkDirty()
+        monitor.handleFlags(rawFlags: Self.optionDown | NSEvent.ModifierFlags.command.rawValue)
+        monitor.handleFlags(rawFlags: Self.allUp)
+        try await Task.sleep(nanoseconds: 30_000_000)
+
+        #expect(chordCount == 1)
+        #expect(abortCount == 0)
+    }
+
+    @Test func chord_after_grace_window_does_nothing() async throws {
+        let monitor = makeMonitor(threshold: 0.05, chordGrace: 0.05)
+        var chordCount = 0
+        monitor.onChordAfterHold = { chordCount += 1 }
+
+        monitor.handleFlags(rawFlags: Self.optionDown)
+        try await Task.sleep(nanoseconds: 200_000_000)  // long-hold fired 150 ms ago
+        monitor._testMarkDirty()
+        monitor.handleFlags(rawFlags: Self.allUp)
+        try await Task.sleep(nanoseconds: 30_000_000)
+
+        #expect(chordCount == 0)
+    }
+
+    @Test func chord_before_long_hold_aborts_instead_of_chord_after_hold() async throws {
+        let monitor = makeMonitor(threshold: 0.05)
+        var events: [String] = []
+        monitor.onPressBegan = { events.append("began") }
+        monitor.onPressAborted = { events.append("aborted") }
+        monitor.onChordAfterHold = { events.append("chord") }
+
+        monitor.handleFlags(rawFlags: Self.optionDown)
+        monitor._testMarkDirty()
+        monitor._testMarkDirty()
+        try await Task.sleep(nanoseconds: 120_000_000)
+        monitor.handleFlags(rawFlags: Self.allUp)
+        try await Task.sleep(nanoseconds: 30_000_000)
+
+        #expect(events == ["began", "aborted"])
+    }
+
+    @Test func quick_tap_delivers_began_then_aborted_then_tap() async throws {
+        let monitor = makeMonitor(threshold: 0.05)
+        var events: [String] = []
+        monitor.onPressBegan = { events.append("began") }
+        monitor.onPressAborted = { events.append("aborted") }
+        monitor.onQuickTap = { events.append("tap") }
+        monitor.onLongHold = { events.append("hold") }
+
+        monitor.handleFlags(rawFlags: Self.optionDown)
+        try await Task.sleep(nanoseconds: 10_000_000)
+        monitor.handleFlags(rawFlags: Self.allUp)
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        #expect(events == ["began", "aborted", "tap"])
+    }
+
+    @Test func long_hold_delivers_began_then_hold_and_no_abort() async throws {
+        let monitor = makeMonitor(threshold: 0.05)
+        var events: [String] = []
+        monitor.onPressBegan = { events.append("began") }
+        monitor.onPressAborted = { events.append("aborted") }
+        monitor.onLongHold = { events.append("hold") }
+
+        monitor.handleFlags(rawFlags: Self.optionDown)
+        try await Task.sleep(nanoseconds: 120_000_000)
+        monitor.handleFlags(rawFlags: Self.allUp)
+        try await Task.sleep(nanoseconds: 30_000_000)
+
+        #expect(events == ["began", "hold"])
+    }
+
+    @Test func pausing_mid_press_delivers_aborted_once() async throws {
+        let monitor = makeMonitor(threshold: 0.05)
+        var abortCount = 0
+        monitor.onPressAborted = { abortCount += 1 }
+
+        monitor.handleFlags(rawFlags: Self.optionDown)
+        NotificationCenter.default.post(name: .shortcutsRecordingChanged, object: nil,
+                                        userInfo: ["active": true])
+        defer {
+            NotificationCenter.default.post(name: .shortcutsRecordingChanged, object: nil,
+                                            userInfo: ["active": false])
+        }
+        try await Task.sleep(nanoseconds: 120_000_000)
+        monitor.handleFlags(rawFlags: Self.allUp)
+        try await Task.sleep(nanoseconds: 30_000_000)
+
+        #expect(abortCount == 1)
+    }
+
+    @Test func momentum_scroll_is_not_a_chord() {
+        #expect(PushToTalkMonitor.isChordEvent(type: .scrollWheel, momentumPhase: []))
+        #expect(!PushToTalkMonitor.isChordEvent(type: .scrollWheel, momentumPhase: .changed))
+        #expect(PushToTalkMonitor.isChordEvent(type: .leftMouseDown, momentumPhase: []))
+        #expect(PushToTalkMonitor.isChordEvent(type: .keyDown, momentumPhase: []))
     }
 }

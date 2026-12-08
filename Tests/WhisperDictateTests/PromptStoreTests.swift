@@ -98,6 +98,21 @@ import Foundation
         #expect(store.selectedPromptId == PredefinedPromptIds.default)
     }
 
+    @Test func undecodable_prompts_are_copied_aside_before_reseeding() {
+        let garbage = Data("not json".utf8)
+        defaults.set(garbage, forKey: Defaults.enhancementCustomPromptsKey)
+
+        let store = PromptStore(defaults: defaults)
+        #expect(store.prompts.count == SeededPrompts.all.count)
+        #expect(defaults.data(forKey: Defaults.enhancementUnreadablePromptsKey) == garbage)
+    }
+
+    @Test func readable_prompts_leave_no_unreadable_copy() {
+        _ = PromptStore(defaults: defaults)
+        _ = PromptStore(defaults: defaults)
+        #expect(defaults.data(forKey: Defaults.enhancementUnreadablePromptsKey) == nil)
+    }
+
     @Test func delete_is_noop_for_predefined_seed() {
         let store = PromptStore(defaults: defaults)
         let originalCount = store.prompts.count
